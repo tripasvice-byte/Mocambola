@@ -1,0 +1,6 @@
+{
+  "name": "MOÇAMBOLA",
+  "description": "Sistema Integrado de Gestão do Futebol Moçambicano — portal público de jogos, classificações e estatísticas e plataforma administrativa de competições.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

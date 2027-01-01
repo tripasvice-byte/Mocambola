@@ -1,0 +1,396 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized MOÇAMBOLA FIFA Connect administrator profile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Administrador Global", "Administrador da Entidade Organizadora"],
+          "maxLength": 64
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "FifaConnectPlayer": {
+      "title": "FifaConnectPlayer",
+      "description": "Authorized FIFA Connect player profile unified with MOÇAMBOLA internal player identity.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "internalId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fifaId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "normalizedName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "nationality": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "birthDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "position": {
+          "type": "string",
+          "enum": ["GR", "DEF", "MED", "AVA"],
+          "maxLength": 10
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "clubInternalId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fifaClubId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "clubName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "registrationSource": {
+          "type": "string",
+          "enum": ["fifa_connect", "fmf", "clube", "provincial_distrital", "formacao"],
+          "maxLength": 32
+        },
+        "syncStatus": {
+          "type": "string",
+          "enum": ["aguardar_configuracao", "sincronizado", "associado", "pendente"],
+          "maxLength": 32
+        },
+        "sportsHistory": {
+          "type": "array"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "internalId",
+        "fullName",
+        "normalizedName",
+        "nationality",
+        "position",
+        "registrationSource",
+        "syncStatus",
+        "sportsHistory",
+        "ownerUid",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FifaConnectClub": {
+      "title": "FifaConnectClub",
+      "description": "Authorized FIFA Connect club mapped to MOÇAMBOLA internal club identity.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "internalId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fifaClubId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "shortName": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "province": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "syncStatus": {
+          "type": "string",
+          "enum": ["aguardar_configuracao", "sincronizado", "associado", "pendente"],
+          "maxLength": 32
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "internalId",
+        "name",
+        "country",
+        "syncStatus",
+        "ownerUid",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FifaConnectSyncLog": {
+      "title": "FifaConnectSyncLog",
+      "description": "Audit log for FIFA Connect synchronization runs and errors.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["manual", "automatico", "incremental", "teste_ligacao", "associacao_interna"],
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["aguardar_configuracao", "sucesso", "parcial", "erro"],
+          "maxLength": 32
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "playersImported": {
+          "type": "number"
+        },
+        "clubsImported": {
+          "type": "number"
+        },
+        "recordsUpdated": {
+          "type": "number"
+        },
+        "duplicatesPrevented": {
+          "type": "number"
+        },
+        "errorCount": {
+          "type": "number"
+        },
+        "errorDetails": {
+          "type": "array"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "triggeredByEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "mode",
+        "status",
+        "message",
+        "playersImported",
+        "clubsImported",
+        "recordsUpdated",
+        "duplicatesPrevented",
+        "errorCount",
+        "errorDetails",
+        "ownerUid",
+        "triggeredByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FifaConnectConfig": {
+      "title": "FifaConnectConfig",
+      "description": "Operational metadata and schedule configuration for FIFA Connect (no secrets).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "autoSyncEnabled": {
+          "type": "boolean"
+        },
+        "syncIntervalMinutes": {
+          "type": "number"
+        },
+        "incrementalCursor": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "connectionStatus": {
+          "type": "string",
+          "enum": ["aguardar_configuracao", "ligado", "erro"],
+          "maxLength": 32
+        },
+        "lastSyncStatus": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "autoSyncEnabled",
+        "syncIntervalMinutes",
+        "connectionStatus",
+        "ownerUid",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Registry of verified FIFA Connect administrators."
+    },
+    "/fifa_connect_players/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/FifaConnectPlayer"
+      },
+      "description": "Authorized FIFA Connect player profiles and unified MOÇAMBOLA player links."
+    },
+    "/fifa_connect_clubs/{clubId}": {
+      "schema": {
+        "$ref": "#/entities/FifaConnectClub"
+      },
+      "description": "Authorized FIFA Connect club associations mapped to MOÇAMBOLA clubs."
+    },
+    "/fifa_connect_sync_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/FifaConnectSyncLog"
+      },
+      "description": "Audit log of manual, automatic, and incremental FIFA Connect synchronizations and errors."
+    },
+    "/fifa_connect_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/FifaConnectConfig"
+      },
+      "description": "Operational sync preferences and incremental cursor state (without credentials)."
+    }
+  }
+}

@@ -1,0 +1,275 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Pillar 3 & Auth Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'tripasvice@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidStringArray(arr, maxItems, maxItemLen) {
+      return arr is list && arr.size() <= maxItems && (
+        arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen)
+      );
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'ownerUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['Administrador Global', 'Administrador da Entidade Organizadora']
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFifaPlayer(data, docId) {
+      return data.keys().hasAll([
+        'id', 'internalId', 'fullName', 'normalizedName', 'nationality',
+        'position', 'registrationSource', 'syncStatus', 'sportsHistory',
+        'ownerUid', 'updatedByEmail', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'internalId', 'fifaId', 'fullName', 'normalizedName', 'nationality',
+        'birthDate', 'position', 'photoUrl', 'clubInternalId', 'fifaClubId', 'clubName',
+        'registrationSource', 'syncStatus', 'sportsHistory',
+        'ownerUid', 'updatedByEmail', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id) && data.id == docId
+      && isValidId(data.internalId) && data.internalId.size() >= 3 && data.internalId.size() <= 64
+      && isValidOptionalString(data, 'fifaId', 64)
+      && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 140
+      && data.normalizedName is string && data.normalizedName.size() >= 2 && data.normalizedName.size() <= 140
+      && data.nationality is string && data.nationality.size() >= 2 && data.nationality.size() <= 80
+      && isValidOptionalString(data, 'birthDate', 20)
+      && data.position in ['GR', 'DEF', 'MED', 'AVA']
+      && isValidOptionalString(data, 'photoUrl', 600)
+      && isValidOptionalString(data, 'clubInternalId', 128)
+      && isValidOptionalString(data, 'fifaClubId', 64)
+      && isValidOptionalString(data, 'clubName', 140)
+      && data.registrationSource in ['fifa_connect', 'fmf', 'clube', 'provincial_distrital', 'formacao']
+      && data.syncStatus in ['aguardar_configuracao', 'sincronizado', 'associado', 'pendente']
+      && isValidStringArray(data.sportsHistory, 30, 180)
+      && isValidId(data.ownerUid)
+      && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidFifaClub(data, docId) {
+      return data.keys().hasAll([
+        'id', 'internalId', 'name', 'country', 'syncStatus',
+        'ownerUid', 'updatedByEmail', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'internalId', 'fifaClubId', 'name', 'shortName', 'province',
+        'country', 'syncStatus', 'ownerUid', 'updatedByEmail', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id) && data.id == docId
+      && isValidId(data.internalId) && data.internalId.size() >= 2 && data.internalId.size() <= 64
+      && isValidOptionalString(data, 'fifaClubId', 64)
+      && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+      && isValidOptionalString(data, 'shortName', 20)
+      && isValidOptionalString(data, 'province', 80)
+      && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
+      && data.syncStatus in ['aguardar_configuracao', 'sincronizado', 'associado', 'pendente']
+      && isValidId(data.ownerUid)
+      && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidFifaSyncLog(data, docId) {
+      return data.keys().hasAll([
+        'id', 'mode', 'status', 'message', 'playersImported', 'clubsImported',
+        'recordsUpdated', 'duplicatesPrevented', 'errorCount', 'errorDetails',
+        'ownerUid', 'triggeredByEmail', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'mode', 'status', 'message', 'playersImported', 'clubsImported',
+        'recordsUpdated', 'duplicatesPrevented', 'errorCount', 'errorDetails',
+        'ownerUid', 'triggeredByEmail', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id) && data.id == docId
+      && data.mode in ['manual', 'automatico', 'incremental', 'teste_ligacao', 'associacao_interna']
+      && data.status in ['aguardar_configuracao', 'sucesso', 'parcial', 'erro']
+      && data.message is string && data.message.size() <= 500
+      && data.playersImported is number && data.playersImported >= 0
+      && data.clubsImported is number && data.clubsImported >= 0
+      && data.recordsUpdated is number && data.recordsUpdated >= 0
+      && data.duplicatesPrevented is number && data.duplicatesPrevented >= 0
+      && data.errorCount is number && data.errorCount >= 0
+      && isValidStringArray(data.errorDetails, 50, 240)
+      && isValidId(data.ownerUid)
+      && data.triggeredByEmail is string && data.triggeredByEmail.size() >= 3 && data.triggeredByEmail.size() <= 160
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidFifaConfig(data, docId) {
+      return data.keys().hasAll([
+        'id', 'autoSyncEnabled', 'syncIntervalMinutes', 'connectionStatus',
+        'ownerUid', 'updatedByEmail', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'autoSyncEnabled', 'syncIntervalMinutes', 'incrementalCursor',
+        'connectionStatus', 'lastSyncStatus', 'ownerUid', 'updatedByEmail',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id) && data.id == docId
+      && data.autoSyncEnabled is bool
+      && data.syncIntervalMinutes is number && data.syncIntervalMinutes >= 5 && data.syncIntervalMinutes <= 1440
+      && isValidOptionalString(data, 'incrementalCursor', 64)
+      && data.connectionStatus in ['aguardar_configuracao', 'ligado', 'erro']
+      && isValidOptionalString(data, 'lastSyncStatus', 64)
+      && isValidId(data.ownerUid)
+      && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Administrators Registry (PII protected, no self-elevation)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isBootstrappedAdmin() || (isVerifiedUser() && request.auth.uid == uid));
+      allow list: if isBootstrappedAdmin() && resource.data.uid is string;
+      allow create: if isBootstrappedAdmin()
+        && isValidId(uid)
+        && isValidAdminRecord(incoming(), uid)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isBootstrappedAdmin()
+        && isValidId(uid)
+        && isValidAdminRecord(incoming(), uid)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'email', 'updatedAt']);
+      allow delete: if isBootstrappedAdmin() && isValidId(uid);
+    }
+
+    // FIFA Connect Players (PII strictly restricted to verified admins)
+    match /fifa_connect_players/{playerId} {
+      allow get: if isValidId(playerId) && isAdmin();
+      allow list: if isAdmin() && resource.data.ownerUid is string;
+      allow create: if isAdmin()
+        && isValidId(playerId)
+        && isValidFifaPlayer(incoming(), playerId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(playerId)
+        && isValidFifaPlayer(incoming(), playerId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().internalId == existing().internalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fifaId', 'fullName', 'normalizedName', 'nationality', 'birthDate',
+          'position', 'photoUrl', 'clubInternalId', 'fifaClubId', 'clubName',
+          'registrationSource', 'syncStatus', 'sportsHistory', 'updatedByEmail', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(playerId);
+    }
+
+    // FIFA Connect Clubs (restricted to verified admins)
+    match /fifa_connect_clubs/{clubId} {
+      allow get: if isValidId(clubId) && isAdmin();
+      allow list: if isAdmin() && resource.data.ownerUid is string;
+      allow create: if isAdmin()
+        && isValidId(clubId)
+        && isValidFifaClub(incoming(), clubId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(clubId)
+        && isValidFifaClub(incoming(), clubId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().internalId == existing().internalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fifaClubId', 'name', 'shortName', 'province', 'country',
+          'syncStatus', 'updatedByEmail', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(clubId);
+    }
+
+    // FIFA Connect Sync Audit Logs (append-only for admins; immutable after creation)
+    match /fifa_connect_sync_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin() && resource.data.ownerUid is string;
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidFifaSyncLog(incoming(), logId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // FIFA Connect Operational Config (no credentials stored here)
+    match /fifa_connect_config/{configId} {
+      allow get: if isValidId(configId) && isAdmin();
+      allow list: if isAdmin() && resource.data.ownerUid is string;
+      allow create: if isAdmin()
+        && isValidId(configId)
+        && isValidFifaConfig(incoming(), configId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(configId)
+        && isValidFifaConfig(incoming(), configId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'autoSyncEnabled', 'syncIntervalMinutes', 'incrementalCursor',
+          'connectionStatus', 'lastSyncStatus', 'updatedByEmail', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+  }
+}
