@@ -6,6 +6,7 @@ import { useLiveNow } from '../../hooks/useLiveNow';
 import { useMocambola } from '../../store/MocambolaContext';
 import { Match, Player } from '../../types';
 import { computeGroupedStandings, DEFAULT_TIEBREAKERS, getLiveMatchClock, TIEBREAKER_LABELS } from '../../utils/football';
+import { isCompetitionBlockedForPublic, isPlayerBlockedForPublic } from '../../utils/competitionEngine';
 import { ClubCrest } from '../shared/ClubCrest';
 import { MatchCalendarBoard } from '../shared/MatchCalendarBoard';
 import { TopScorersShowcase } from './TopScorersShowcase';
@@ -38,14 +39,26 @@ export const MatchesPage: React.FC<{
     if (initialCompetitionId) setCompFilter(initialCompetitionId);
   }, [initialCompetitionId]);
 
+  const visibleCompetitions = useMemo(
+    () => state.competitions.filter((c) => !isCompetitionBlockedForPublic(c, state)),
+    [state.competitions, state.leagueVisibility]
+  );
+
+  const visibleCompIds = useMemo(
+    () => new Set(visibleCompetitions.map((c) => c.id)),
+    [visibleCompetitions]
+  );
+
   // Base finished matches for Resultados filters
   const baseResults = useMemo(() => {
-    let list = state.matches.filter((m) => m.status === 'terminado');
+    let list = state.matches.filter(
+      (m) => m.status === 'terminado' && visibleCompIds.has(m.competitionId)
+    );
     if (compFilter !== 'all') {
       list = list.filter((m) => m.competitionId === compFilter);
     }
     return list;
-  }, [state.matches, compFilter]);
+  }, [state.matches, compFilter, visibleCompIds]);
 
   const availableResultRounds = useMemo(
     () => Array.from(new Set(baseResults.map((m) => m.round))).sort((a, b) => b - a),
@@ -88,7 +101,7 @@ export const MatchesPage: React.FC<{
         (a, b) => b.round - a.round || b.date.localeCompare(a.date) || a.time.localeCompare(b.time)
       );
     }
-    let list = [...state.matches];
+    let list = state.matches.filter((m) => visibleCompIds.has(m.competitionId));
     if (compFilter !== 'all') {
       list = list.filter((m) => m.competitionId === compFilter);
     }
@@ -98,7 +111,7 @@ export const MatchesPage: React.FC<{
       list = list.filter((m) => m.status === 'em_direto');
     }
     return list.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-  }, [state.matches, compFilter, tab, resultsAfterRound, effectiveResultDate]);
+  }, [state.matches, visibleCompIds, compFilter, tab, resultsAfterRound, effectiveResultDate]);
 
   // Group results hierarchically by Jornada -> Date
   const groupedResultsByRoundAndDate = useMemo(() => {
@@ -192,7 +205,7 @@ export const MatchesPage: React.FC<{
             className="text-xs font-medium border border-[#D1D5DB] rounded px-3 py-2 bg-white min-w-[230px]"
           >
             <option value="all">{t('matches.allCompetitions')}</option>
-            {state.competitions.map((c) => {
+            {visibleCompetitions.map((c) => {
               const lc = tComp(c);
               return (
                 <option key={c.id} value={c.id}>
@@ -863,10 +876,15 @@ export const StandingsPage: React.FC<{
     () => new Map(AFRICAN_COUNTRIES.map((c) => [c.name, c.flag])),
     []
   );
+  const visibleStandingsComps = useMemo(
+    () => state.competitions.filter((c) => !isCompetitionBlockedForPublic(c, state)),
+    [state.competitions, state.leagueVisibility]
+  );
+
   const [compId, setCompId] = useState(
     initialCompetitionId && state.competitions.some((c) => c.id === initialCompetitionId)
       ? initialCompetitionId
-      : state.competitions.find((c) => c.category === 'nacional' && !c.archived)?.id ||
+      : visibleStandingsComps.find((c) => c.category === 'nacional' && !c.archived)?.id ||
           'comp-mocambola-2026'
   );
   const [mode, setMode] = useState<'geral' | 'casa' | 'fora'>('geral');
@@ -877,7 +895,7 @@ export const StandingsPage: React.FC<{
     }
   }, [initialCompetitionId, state.competitions]);
 
-  const rawComp = state.competitions.find((c) => c.id === compId) || state.competitions[0];
+  const rawComp = state.competitions.find((c) => c.id === compId) || visibleStandingsComps[0] || state.competitions[0];
   const comp = rawComp ? tComp(rawComp) : undefined;
   const entity = getEntity(comp?.entityId);
   const archivedNational = useMemo(
@@ -922,7 +940,7 @@ export const StandingsPage: React.FC<{
           onChange={(e) => setCompId(e.target.value)}
           className="text-xs font-medium border border-[#D1D5DB] rounded px-3 py-2 bg-white min-w-[250px]"
         >
-          {state.competitions.map((c) => {
+          {visibleStandingsComps.map((c) => {
             const lc = tComp(c);
             return (
               <option key={c.id} value={c.id}>
@@ -1211,37 +1229,49 @@ export const StatsPage: React.FC<{
     yellowCards: t('stats.yellowCards'),
   };
 
+  const visibleStatsComps = useMemo(
+    () => state.competitions.filter((c) => !isCompetitionBlockedForPublic(c, state)),
+    [state.competitions, state.leagueVisibility]
+  );
+
+  const visiblePlayersPool = useMemo(
+    () => state.players.filter((p) => !isPlayerBlockedForPublic(p, state.clubs, state)),
+    [state.players, state.clubs, state.leagueVisibility]
+  );
+
   const seasonPlayers = useMemo(() => {
-    if (selectedArchiveSeason === 'current') return state.players;
+    if (selectedArchiveSeason === 'current') return visiblePlayersPool;
     const archive = archives.find((a) => a.season === selectedArchiveSeason);
-    if (!archive) return state.players;
-    const baseMap = new Map(state.players.map((p) => [p.id, p]));
-    return archive.players.map((ap) => {
-      const base = baseMap.get(ap.playerId);
-      return {
-        id: ap.playerId,
-        name: ap.name,
-        number: ap.number,
-        position: ap.position,
-        nationality: base?.nationality || 'Moçambique',
-        age: base?.age || 24,
-        heightCm: base?.heightCm || 178,
-        preferredFoot: base?.preferredFoot || ('Direito' as const),
-        clubId: ap.clubId,
-        status: base?.status || ('ativo' as const),
-        photoUrl: base?.photoUrl,
-        goals: ap.goals,
-        assists: ap.assists,
-        shots: ap.shots,
-        passes: ap.passes,
-        minutes: ap.minutes,
-        saves: ap.saves,
-        yellowCards: ap.yellowCards,
-        redCards: ap.redCards,
-        history: base?.history || [],
-      } satisfies Player;
-    });
-  }, [state.players, archives, selectedArchiveSeason]);
+    if (!archive) return visiblePlayersPool;
+    const baseMap = new Map(visiblePlayersPool.map((p) => [p.id, p]));
+    return archive.players
+      .filter((ap) => baseMap.has(ap.playerId))
+      .map((ap) => {
+        const base = baseMap.get(ap.playerId);
+        return {
+          id: ap.playerId,
+          name: ap.name,
+          number: ap.number,
+          position: ap.position,
+          nationality: base?.nationality || 'Moçambique',
+          age: base?.age || 24,
+          heightCm: base?.heightCm || 178,
+          preferredFoot: base?.preferredFoot || ('Direito' as const),
+          clubId: ap.clubId,
+          status: base?.status || ('ativo' as const),
+          photoUrl: base?.photoUrl,
+          goals: ap.goals,
+          assists: ap.assists,
+          shots: ap.shots,
+          passes: ap.passes,
+          minutes: ap.minutes,
+          saves: ap.saves,
+          yellowCards: ap.yellowCards,
+          redCards: ap.redCards,
+          history: base?.history || [],
+        } satisfies Player;
+      });
+  }, [visiblePlayersPool, archives, selectedArchiveSeason]);
 
   const ranked = useMemo(() => {
     const comp = compId !== 'all' ? state.competitions.find((c) => c.id === compId) : undefined;
@@ -1285,7 +1315,7 @@ export const StatsPage: React.FC<{
             className="text-xs font-medium border border-[#D1D5DB] rounded px-3 py-2 bg-white min-w-[230px]"
           >
             <option value="all">{t('matches.allCompetitions')}</option>
-            {state.competitions.map((c) => {
+            {visibleStatsComps.map((c) => {
               const lc = tComp(c);
               return (
                 <option key={c.id} value={c.id}>

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useMocambola } from '../../store/MocambolaContext';
 import { Club, PublicNotificationPrefs, UserAccount } from '../../types';
+import { isClubBlockedForPublic } from '../../utils/competitionEngine';
 import { ClubCrest } from '../shared/ClubCrest';
 
 const MOZ_PROVINCES = [
@@ -132,6 +133,7 @@ export const PublicAuthForm: React.FC<PublicAuthFormProps> = ({
   const filteredClubs = useMemo(() => {
     const q = clubQuery.trim().toLowerCase();
     return state.clubs.filter((c) => {
+      if (isClubBlockedForPublic(c, state)) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
@@ -140,7 +142,7 @@ export const PublicAuthForm: React.FC<PublicAuthFormProps> = ({
         c.province.toLowerCase().includes(q)
       );
     });
-  }, [state.clubs, clubQuery]);
+  }, [state.clubs, state.leagueVisibility, clubQuery]);
 
   const selectedClub = useMemo(
     () => (favoriteClubId ? state.clubs.find((c) => c.id === favoriteClubId) : undefined),
@@ -1131,6 +1133,7 @@ export const ChangeFavoriteTeamModal: React.FC<{
   const clubs = useMemo(() => {
     const q = query.trim().toLowerCase();
     return state.clubs.filter((c) => {
+      if (isClubBlockedForPublic(c, state)) return false;
       if (region === 'moz' && c.country && c.country !== 'Moçambique') return false;
       if (region === 'africa' && (!c.country || c.country === 'Moçambique')) return false;
       if (!q) return true;
@@ -1140,7 +1143,7 @@ export const ChangeFavoriteTeamModal: React.FC<{
         c.city.toLowerCase().includes(q)
       );
     });
-  }, [state.clubs, query, region]);
+  }, [state.clubs, state.leagueVisibility, query, region]);
 
   if (!open) return null;
 

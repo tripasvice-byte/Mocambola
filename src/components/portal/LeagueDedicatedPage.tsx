@@ -25,6 +25,7 @@ import {
   NewsArticle,
   Player,
 } from '../../types';
+import { isLeagueLevelBlockedForPublic } from '../../utils/competitionEngine';
 import {
   computeGroupedStandings,
   computeStandings,
@@ -76,7 +77,7 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
   onSelectMedia,
   onOpenAdmin,
 }) => {
-  const { isStaffSession, getClub, getStadium, tPos, tShortDate, tStatus } =
+  const { state, isStaffSession, getClub, getStadium, tPos, tShortDate, tStatus } =
     useMocambola();
 
   const [activeTab, setActiveTab] = useState<LeaguePageTab>('resumo');
@@ -229,16 +230,20 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
             <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Páginas Independentes de Liga">
               {LEAGUE_LEVELS.map((lv) => {
                 const isSelected = lv.id === league;
+                const blocked = isLeagueLevelBlockedForPublic(lv.id, state);
                 return (
                   <button
                     key={lv.id}
                     type="button"
                     role="tab"
                     aria-selected={isSelected}
+                    title={blocked ? `${lv.label} — Em Desenvolvimento` : lv.label}
                     onClick={() => handleLeagueSwitch(lv.id)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold border transition-all cursor-pointer ${
                       isSelected
                         ? `${lv.badgeClass} border-transparent shadow-sm`
+                        : blocked
+                        ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
                         : 'bg-white border-[#D1D5DB] text-[#374151] hover:border-[#111827]'
                     }`}
                   >
@@ -248,6 +253,7 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
                       <Trophy className="w-3.5 h-3.5" />
                     )}
                     <span>{lv.label}</span>
+                    {blocked && <Lock className="w-3 h-3 shrink-0" />}
                   </button>
                 );
               })}

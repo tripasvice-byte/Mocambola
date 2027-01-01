@@ -42,7 +42,12 @@ import {
 } from '../../types';
 import { AFRICAN_LANGUAGES } from '../../utils/i18n';
 import { isSystemOwnerRole, LEAGUE_LEVELS } from '../../utils/football';
-import { isLeagueLevelBlockedForPublic } from '../../utils/competitionEngine';
+import {
+  isClubBlockedForPublic,
+  isCompetitionBlockedForPublic,
+  isLeagueLevelBlockedForPublic,
+  isPlayerBlockedForPublic,
+} from '../../utils/competitionEngine';
 import {
   AdminNavigationTarget,
   getVisibleAdminGroups,
@@ -278,13 +283,18 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
       clubs: state.clubs
         .filter(
           (c) =>
-            c.name.toLowerCase().includes(q) ||
-            c.shortName.toLowerCase().includes(q) ||
-            c.city.toLowerCase().includes(q)
+            !isClubBlockedForPublic(c, state) &&
+            (c.name.toLowerCase().includes(q) ||
+              c.shortName.toLowerCase().includes(q) ||
+              c.city.toLowerCase().includes(q))
         )
         .slice(0, 4),
       players: state.players
-        .filter((p) => p.name.toLowerCase().includes(q))
+        .filter(
+          (p) =>
+            !isPlayerBlockedForPublic(p, state.clubs, state) &&
+            p.name.toLowerCase().includes(q)
+        )
         .slice(0, 4),
       news: state.news
         .filter((n) => !n.status || n.status === 'publicado')
@@ -292,12 +302,14 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
         .filter((n) => n.title.toLowerCase().includes(q) || n.summary.toLowerCase().includes(q))
         .slice(0, 4),
       competitions: state.competitions
-        .filter((c) => !c.archived)
+        .filter((c) => !c.archived && !isCompetitionBlockedForPublic(c, state))
         .map((c) => tComp(c))
         .filter((c) => c.name.toLowerCase().includes(q))
         .slice(0, 3),
       matches: state.matches
         .filter((m) => {
+          const comp = state.competitions.find((c) => c.id === m.competitionId);
+          if (isCompetitionBlockedForPublic(comp, state)) return false;
           const home = getClub(m.homeClubId);
           const away = getClub(m.awayClubId);
           return (
@@ -309,7 +321,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
         })
         .slice(0, 3),
     };
-  }, [searchQuery, state.clubs, state.players, state.news, state.competitions, state.matches, getClub, tNews, tComp]);
+  }, [searchQuery, state.clubs, state.players, state.news, state.competitions, state.matches, state.leagueVisibility, getClub, tNews, tComp]);
 
   const totalSearchHits =
     searchResults.clubs.length +

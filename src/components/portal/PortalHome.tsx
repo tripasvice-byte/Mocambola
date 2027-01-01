@@ -9,6 +9,7 @@ import {
   Filter,
   Flag,
   GraduationCap,
+  Lock,
   MapPin,
   Megaphone,
   Newspaper,
@@ -32,6 +33,11 @@ import womenAttackAction from '../../assets/images/women_attack_action_179879262
 import { useLiveNow } from '../../hooks/useLiveNow';
 import { useMocambola } from '../../store/MocambolaContext';
 import { LeagueLevel, Match, MediaItem, NewsArticle, Player, PortalPageId } from '../../types';
+import {
+  isCompetitionBlockedForPublic,
+  isLeagueLevelBlockedForPublic,
+  isPlayerBlockedForPublic,
+} from '../../utils/competitionEngine';
 import {
   computeStandings,
   getCompetitionLeagueScope,
@@ -169,6 +175,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
     });
 
   const matchesActiveFilter = (origin: ReturnType<typeof resolveOriginInfo>) => {
+    if (leagueFilter === 'all' && isLeagueLevelBlockedForPublic(origin.league, state)) return false;
     if (leagueFilter !== 'all' && origin.league !== leagueFilter) return false;
     if (
       leagueFilter !== 'all' &&
@@ -188,7 +195,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
     return true;
   };
 
-  // Public-only editorial lists (across all 4 leagues when 'all', or filtered)
+  // Public-only editorial lists (across active public leagues when 'all', or filtered)
   const publishedNews = useMemo(
     () =>
       state.news
@@ -207,7 +214,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
         )
         .map((n) => tNews(n)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.news, state.competitions, state.clubs, state.schools, tNews, leagueFilter, provinceFilter, districtFilter]
+    [state.news, state.competitions, state.clubs, state.schools, state.leagueVisibility, tNews, leagueFilter, provinceFilter, districtFilter]
   );
 
   const publishedMedia = useMemo(
@@ -228,7 +235,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
         )
         .map((m) => tMedia(m)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.media, state.competitions, state.clubs, state.schools, tMedia, leagueFilter, provinceFilter, districtFilter]
+    [state.media, state.competitions, state.clubs, state.schools, state.leagueVisibility, tMedia, leagueFilter, provinceFilter, districtFilter]
   );
 
   // Featured hero carousel slides (up to 6 published/featured articles across selected competitions)
@@ -307,6 +314,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
       state.competitions.filter((c) => {
         if (c.category === 'africano') return false;
         if (c.archived) return false;
+        if (isCompetitionBlockedForPublic(c, state)) return false;
         return matchesActiveFilter(
           getItemOrigin({
             competitionId: c.id,
@@ -318,7 +326,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
         );
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.competitions, state.clubs, state.schools, leagueFilter, provinceFilter, districtFilter]
+    [state.competitions, state.clubs, state.schools, state.leagueVisibility, leagueFilter, provinceFilter, districtFilter]
   );
 
   const standingsComp = useMemo(() => {
@@ -351,11 +359,12 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
     [filteredCompetitions]
   );
 
-  // Provincial, district, and school competitions feeding MOÇAMBOLA
+  // Provincial, district, and school competitions feeding MOÇAMBOLA (excluding blocked levels)
   const provincialComps = useMemo(() => {
     const items = state.competitions
       .filter((c) => {
         if (c.archived || c.category === 'africano') return false;
+        if (isCompetitionBlockedForPublic(c, state)) return false;
         const scope = getCompetitionLeagueScope(c);
         if (leagueFilter === 'all') {
           return scope === 'provincial' || scope === 'distrital' || scope === 'escolar';
@@ -364,19 +373,20 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
       })
       .map((c) => tComp(c));
     return items.slice(0, 9);
-  }, [state.competitions, tComp, leagueFilter, filteredCompIds]);
+  }, [state.competitions, state.leagueVisibility, tComp, leagueFilter, filteredCompIds]);
 
-  // Top-performing Mozambican players from domestic clubs ("Rumo aos Mambas")
+  // Top-performing Mozambican players from active public domestic clubs ("Rumo aos Mambas")
   const mambasStandouts = useMemo(() => {
-    const mozPlayers = state.players.filter((p) => {
+    const publicPlayers = state.players.filter((p) => !isPlayerBlockedForPublic(p, state.clubs, state));
+    const mozPlayers = publicPlayers.filter((p) => {
       const nat = (p.nationality || '').toLowerCase();
       return nat.includes('moçamb') || nat.includes('mocamb') || nat.includes('mozamb');
     });
-    const pool = mozPlayers.length >= 3 ? mozPlayers : state.players;
+    const pool = mozPlayers.length >= 3 ? mozPlayers : publicPlayers;
     return [...pool]
       .sort((a, b) => b.goals * 2 + b.assists - (a.goals * 2 + a.assists))
       .slice(0, 3);
-  }, [state.players]);
+  }, [state.players, state.clubs, state.leagueVisibility]);
 
   // Featured Match (live match preferred in selected scope, else latest finished, else fallback)
   const featuredMatch = useMemo(() => {
@@ -415,12 +425,14 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
       .filter((m) => m.status !== 'agendado')
       .sort((a, b) => b.date.localeCompare(a.date));
 
-    // When 'all' leagues are active, interleave matches from provincial/distrital/escolar so all 4 competitions are visible on homepage
+    // When 'all' leagues are active, interleave matches from active public competitions
     if (leagueFilter === 'all') {
       const pickByLeague = (list: Match[]) => {
         const out: Match[] = [];
         const used = new Set<string>();
-        const levels: LeagueLevel[] = ['nacional', 'provincial', 'distrital', 'escolar'];
+        const levels: LeagueLevel[] = (['nacional', 'provincial', 'distrital', 'escolar'] as LeagueLevel[]).filter(
+          (lv) => !isLeagueLevelBlockedForPublic(lv, state)
+        );
         levels.forEach((lv) => {
           const hit = list.find((m) => {
             const c = getCompetition(m.competitionId);
@@ -441,7 +453,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
 
     return [...scheduled, ...others].slice(0, 12);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.matches, featuredMatch?.id, filteredCompIds, leagueFilter]);
+  }, [state.matches, state.leagueVisibility, featuredMatch?.id, filteredCompIds, leagueFilter]);
 
   const upcomingMatchesCard = useMemo(() => upcomingPool.slice(0, 3), [upcomingPool]);
 
@@ -473,13 +485,14 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
     [publishedMedia.length]
   );
 
-  // Top 4 awarded scorers (consults past-season archive during Jan 1 standby mode)
+  // Top 4 awarded scorers (consults past-season archive during Jan 1 standby mode; hides blocked distrital/escolar players)
   const topScorers = useMemo(() => {
+    const publicPlayers = state.players.filter((p) => !isPlayerBlockedForPublic(p, state.clubs, state));
     if (isStandbySeasonAwaitingTeams && standingsComp?.archived) {
       const archive = state.playerSeasonArchives?.find((a) => a.season === standingsComp.season);
       if (archive && archive.players.length > 0) {
         const archiveMap = new Map(archive.players.map((e) => [e.playerId, e]));
-        const restored = state.players
+        const restored = publicPlayers
           .filter((p) => archiveMap.has(p.id) || standingsComp.clubIds.includes(p.clubId))
           .map((p) => {
             const entry = archiveMap.get(p.id);
@@ -502,10 +515,10 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
       }
     }
     const pool = standingsComp
-      ? state.players.filter((p) => standingsComp.clubIds.includes(p.clubId))
-      : state.players;
+      ? publicPlayers.filter((p) => standingsComp.clubIds.includes(p.clubId))
+      : publicPlayers;
     return [...pool].sort((a, b) => b.goals - a.goals).slice(0, 4);
-  }, [state.players, state.playerSeasonArchives, isStandbySeasonAwaitingTeams, standingsComp]);
+  }, [state.players, state.clubs, state.leagueVisibility, state.playerSeasonArchives, isStandbySeasonAwaitingTeams, standingsComp]);
 
   // 9-Tile Horizontal Quick Access Bar matching visual reference
   const quickBarItems: {
@@ -771,11 +784,17 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
 
             {LEAGUE_LEVELS.map((lv) => {
               const active = leagueFilter === lv.id;
+              const blocked = isLeagueLevelBlockedForPublic(lv.id, state);
               return (
                 <button
                   key={lv.id}
                   type="button"
+                  title={blocked ? `${lv.label} — Em Desenvolvimento` : lv.label}
                   onClick={() => {
+                    if (blocked) {
+                      onNavigate('league', { leagueLevel: lv.id });
+                      return;
+                    }
                     setLeagueFilter(lv.id);
                     if (lv.id === 'nacional') {
                       setProvinceFilter('');
@@ -783,13 +802,16 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                     }
                   }}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
-                    active
+                    blocked
+                      ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                      : active
                       ? `${lv.badgeClass} border-transparent shadow-xs`
                       : 'bg-white border-[#D1D5DB] text-[#374151] hover:border-[#0B6633]'
                   }`}
                 >
                   {lv.id === 'escolar' && <GraduationCap className="w-3.5 h-3.5" />}
                   <span>{lv.label}</span>
+                  {blocked && <Lock className="w-3 h-3 shrink-0" />}
                 </button>
               );
             })}

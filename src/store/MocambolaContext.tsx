@@ -120,7 +120,7 @@ import {
 
 const STORAGE_KEY = 'mocambola_integrated_db_v1';
 const SEED_VERSION_KEY = 'mocambola_seed_version_v1';
-const SEED_DATA_VERSION = 'mocambola-27-28-access-v2';
+const SEED_DATA_VERSION = 'mocambola-27-28-devmode-v1';
 const LANG_STORAGE_KEY = 'mocambola_lang_v1';
 const SESSION_PERSIST_KEY = 'mocambola_remembered_user_v1';
 const SESSION_TEMP_KEY = 'mocambola_session_user_v1';
@@ -703,6 +703,22 @@ function loadInitialState(): MocambolaState {
             ...(seed.auditLogs || []),
             ...(parsed.auditLogs || []).filter((a) => !seedAuditIds.has(a.id)),
           ]);
+          parsed.leagueVisibility = {
+            ...(parsed.leagueVisibility || {}),
+            distrital: 'em_desenvolvimento',
+            escolar: 'em_desenvolvimento',
+          };
+          parsed.competitions = (parsed.competitions || []).map((c) => {
+            if (
+              c.category === 'distrital' ||
+              c.leagueScope === 'distrital' ||
+              c.category === 'escolar' ||
+              c.leagueScope === 'escolar'
+            ) {
+              return { ...c, status: 'em_desenvolvimento' as const };
+            }
+            return c;
+          });
           parsed.notifications = seed.notifications || [];
           parsed.activeSeasonYear = CURRENT_SEASON_START_YEAR;
           parsed.lastNotificationPurgeDate = getLocalDateKey();

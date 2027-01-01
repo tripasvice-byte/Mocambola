@@ -7,6 +7,7 @@ import {
   LeagueMovementProposal,
   LeagueVisibilityStatus,
   MocambolaState,
+  Player,
 } from '../types';
 import { computeGroupedStandings, computeStandings } from './football';
 
@@ -96,6 +97,46 @@ export function isCompetitionBlockedForPublic(
     } else if (comp.category === 'escolar' && isLeagueLevelBlockedForPublic('escolar', state)) {
       return true;
     }
+  }
+  return false;
+}
+
+export function isClubBlockedForPublic(
+  club: Club | undefined,
+  state?: Pick<MocambolaState, 'leagueVisibility'>
+): boolean {
+  if (!club || !state) return false;
+  if (isSchoolClub(club) || club.leagueScope === 'escolar') {
+    return isLeagueLevelBlockedForPublic('escolar', state);
+  }
+  if (
+    club.leagueScope === 'distrital' ||
+    club.entityId?.startsWith('ent-adf-') ||
+    club.id.startsWith('dist-')
+  ) {
+    return isLeagueLevelBlockedForPublic('distrital', state);
+  }
+  if (club.leagueScope === 'provincial') {
+    return isLeagueLevelBlockedForPublic('provincial', state);
+  }
+  return false;
+}
+
+export function isPlayerBlockedForPublic(
+  player: Player | undefined,
+  clubs: Club[],
+  state?: Pick<MocambolaState, 'leagueVisibility'>
+): boolean {
+  if (!player || !state) return false;
+  if (player.leagueScope === 'escolar' || player.schoolId || player.id.startsWith('pl-sch-')) {
+    if (isLeagueLevelBlockedForPublic('escolar', state)) return true;
+  }
+  if (player.leagueScope === 'distrital' || player.id.startsWith('pl-dist-')) {
+    if (isLeagueLevelBlockedForPublic('distrital', state)) return true;
+  }
+  const club = clubs.find((c) => c.id === player.clubId);
+  if (club && isClubBlockedForPublic(club, state)) {
+    return true;
   }
   return false;
 }

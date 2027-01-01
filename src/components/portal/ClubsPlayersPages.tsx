@@ -5,6 +5,8 @@ import { Match, MediaItem, NewsArticle, Player } from '../../types';
 import { PROVINCES } from '../../utils/football';
 import { ClubCrest } from '../shared/ClubCrest';
 import { ClubExclusivePortal, ClubTabId } from './ClubExclusivePortal';
+import { UnderDevelopmentGuard } from '../shared/UnderDevelopmentGuard';
+import { isClubBlockedForPublic, isPlayerBlockedForPublic } from '../../utils/competitionEngine';
 
 export const ClubsPage: React.FC<{
   selectedClubId?: string | null;
@@ -42,9 +44,13 @@ export const ClubsPage: React.FC<{
   const internalClubs = useMemo(
     () =>
       state.clubs.filter(
-        (c) => !c.id.startsWith('caf-') && c.entityId !== 'ent-caf' && (!c.country || c.country === 'Moçambique')
+        (c) =>
+          !c.id.startsWith('caf-') &&
+          c.entityId !== 'ent-caf' &&
+          (!c.country || c.country === 'Moçambique') &&
+          !isClubBlockedForPublic(c, state)
       ),
-    [state.clubs]
+    [state.clubs, state.leagueVisibility]
   );
 
   const filtered = useMemo(
@@ -63,6 +69,15 @@ export const ClubsPage: React.FC<{
       }),
     [internalClubs, query, regionFilter]
   );
+
+  if (club && isClubBlockedForPublic(club, state)) {
+    return (
+      <UnderDevelopmentGuard
+        competitionName={club.name}
+        onGoHome={() => onSelectClub(null)}
+      />
+    );
+  }
 
   if (club) {
     return (
@@ -189,15 +204,25 @@ export const PlayersPage: React.FC<{
   const [pos, setPos] = useState('ALL');
   const [clubId, setClubId] = useState('ALL');
 
+  const visibleClubs = useMemo(
+    () => state.clubs.filter((c) => !isClubBlockedForPublic(c, state)),
+    [state.clubs, state.leagueVisibility]
+  );
+
+  const visiblePlayers = useMemo(
+    () => state.players.filter((p) => !isPlayerBlockedForPublic(p, state.clubs, state)),
+    [state.players, state.clubs, state.leagueVisibility]
+  );
+
   const filtered = useMemo(
     () =>
-      state.players.filter((p) => {
+      visiblePlayers.filter((p) => {
         const mq = !query || p.name.toLowerCase().includes(query.toLowerCase());
         const mp = pos === 'ALL' || p.position === pos;
         const mc = clubId === 'ALL' || p.clubId === clubId;
         return mq && mp && mc;
       }),
-    [state.players, query, pos, clubId]
+    [visiblePlayers, query, pos, clubId]
   );
 
   return (
@@ -208,7 +233,7 @@ export const PlayersPage: React.FC<{
             {t('players.title')}
           </h1>
           <p className="text-sm text-[#5A6270] mt-1">
-            {t('players.subtitle')} ({state.players.length})
+            {t('players.subtitle')} ({visiblePlayers.length})
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -238,7 +263,7 @@ export const PlayersPage: React.FC<{
             className="text-xs border border-[#D1D5DB] rounded px-2.5 py-2 bg-white"
           >
             <option value="ALL">{t('players.allClubs')}</option>
-            {state.clubs.map((c) => (
+            {visibleClubs.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
