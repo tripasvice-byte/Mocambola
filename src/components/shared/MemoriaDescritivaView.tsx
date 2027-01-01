@@ -406,7 +406,7 @@ export const MemoriaDescritivaView: React.FC<MemoriaDescritivaViewProps> = ({
                 <img
                   src="/assets/aistudio/mocambola_2026_3fb4fab1.png"
                   alt="MOÇAMBOLA"
-                  className="w-16 h-16 mx-auto rounded-xl bg-white p-1 border-2 border-[#F5C518]/70 object-contain"
+                  className="w-16 h-16 mx-auto object-contain drop-shadow-md"
                 />
                 <p className="text-[10.5px] font-bold uppercase tracking-[0.2em] text-[#F5C518] pt-1">
                   1.1. Capa · República de Moçambique

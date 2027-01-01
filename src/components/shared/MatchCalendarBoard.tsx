@@ -5,8 +5,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  FileDown,
   Info,
   ListOrdered,
+  Loader2,
   MapPin,
   MinusCircle,
   Pencil,
@@ -14,11 +16,22 @@ import {
   RefreshCw,
   Search,
   SquarePen,
+  Trophy,
+  Users,
   X,
 } from 'lucide-react';
 import { TODAY_ISO } from '../../data/seedData';
 import { useMocambola } from '../../store/MocambolaContext';
-import { Competition, CompetitionCategory, Match, MatchStatus } from '../../types';
+import { Competition, CompetitionCategory, Gender, Match, MatchStatus, SportType } from '../../types';
+import {
+  CALENDAR_GENDERS,
+  downloadCalendarA4Pdf,
+  getCalendarDivisionMeta,
+  getCalendarSportMeta,
+  resolveCalendarDivision,
+  resolveCalendarGender,
+  resolveCalendarSport,
+} from '../../utils/calendarPdf';
 import { CURRENT_SEASON_START_YEAR } from '../../utils/football';
 import { ClubCrest } from './ClubCrest';
 
@@ -134,10 +147,10 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
   const [seriesFilter, setSeriesFilter] = useState('');
   const [provinceFilter, setProvinceFilter] = useState('');
   const [roundFilter, setRoundFilter] = useState('');
-  const [divisionFilter, setDivisionFilter] = useState('');
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [showEvents, setShowEvents] = useState(true);
   const [showRulesStrip, setShowRulesStrip] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   // Admin inline edit & delete modals
   const [editingMatch, setEditingMatch] = useState<Match | null>(null);
@@ -146,21 +159,215 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
   const boardCompetitions = competitionsOverride || state.competitions;
   const boardMatches = matchesOverride || state.matches;
 
-  const selectedComp: Competition | undefined =
+  const initialCompObj =
     selectedCompId && selectedCompId !== 'all'
       ? boardCompetitions.find((c) => c.id === selectedCompId)
       : undefined;
 
-  // All matches scoped by competition selector (before secondary filters), ordered cleanly 1st -> last round
+  const [selectedSport, setSelectedSport] = useState<'' | SportType>(() =>
+    initialCompObj ? resolveCalendarSport(initialCompObj) : ''
+  );
+  const [selectedGender, setSelectedGender] = useState<'' | Exclude<Gender, 'Misto'>>(() =>
+    initialCompObj ? resolveCalendarGender(initialCompObj) : ''
+  );
+  const [selectedDivision, setSelectedDivision] = useState<string>(() =>
+    initialCompObj ? resolveCalendarDivision(initialCompObj) : ''
+  );
+  const [selectedSeason, setSelectedSeason] = useState<string>(() =>
+    initialCompObj?.season || ''
+  );
+
+  // Precompute match count per competition ID for fast, accurate hierarchy badges
+  const matchCountByComp = useMemo(() => {
+    const allowedIds = new Set(boardCompetitions.map((c) => c.id));
+    const counts = new Map<string, number>();
+    for (const m of boardMatches) {
+      if (!allowedIds.has(m.competitionId)) continue;
+      counts.set(m.competitionId, (counts.get(m.competitionId) || 0) + 1);
+    }
+    return counts;
+  }, [boardCompetitions, boardMatches]);
+
+  // Keep full 4-level hierarchy synced when parent passes a specific competition ID
+  useEffect(() => {
+    if (selectedCompId && selectedCompId !== 'all') {
+      const compObj = boardCompetitions.find((c) => c.id === selectedCompId);
+      if (compObj) {
+        setSelectedSport(resolveCalendarSport(compObj));
+        setSelectedGender(resolveCalendarGender(compObj));
+        setSelectedDivision(resolveCalendarDivision(compObj));
+        setSelectedSeason(compObj.season || '');
+      }
+    }
+  }, [selectedCompId, boardCompetitions]);
+
+  // LEVEL 1: Available Modalidades (Futebol, Basquetebol, Futsal, ...)
+  const availableSports = useMemo(() => {
+    const map = new Map<
+      SportType,
+      { id: SportType; comps: Competition[]; matchCount: number; genders: Set<Exclude<Gender, 'Misto'>> }
+    >();
+    for (const c of boardCompetitions) {
+      const sport = resolveCalendarSport(c);
+      if (!map.has(sport)) {
+        map.set(sport, { id: sport, comps: [], matchCount: 0, genders: new Set() });
+      }
+      const entry = map.get(sport)!;
+      entry.comps.push(c);
+      entry.genders.add(resolveCalendarGender(c));
+      entry.matchCount += matchCountByComp.get(c.id) || 0;
+    }
+    return Array.from(map.values())
+      .map((entry) => ({
+        ...entry,
+        meta: getCalendarSportMeta(entry.id),
+      }))
+      .sort((a, b) => a.meta.order - b.meta.order || a.meta.label.localeCompare(b.meta.label, locale));
+  }, [boardCompetitions, matchCountByComp, locale]);
+
+  // Competitions strictly scoped to selected Modalidade
+  const sportCompetitions = useMemo(() => {
+    if (!selectedSport) return [];
+    return boardCompetitions.filter((c) => resolveCalendarSport(c) === selectedSport);
+  }, [boardCompetitions, selectedSport]);
+
+  // LEVEL 2: Available Géneros strictly within selected Modalidade
+  const availableGenders = useMemo(() => {
+    const map = new Map<
+      Exclude<Gender, 'Misto'>,
+      { id: Exclude<Gender, 'Misto'>; label: string; description: string; comps: Competition[]; matchCount: number; divisions: Set<string> }
+    >();
+    for (const c of sportCompetitions) {
+      const gender = resolveCalendarGender(c);
+      if (!map.has(gender)) {
+        const meta = CALENDAR_GENDERS.find((g) => g.id === gender) || {
+          id: gender,
+          label: gender,
+          description: '',
+        };
+        map.set(gender, {
+          id: gender,
+          label: meta.label,
+          description: meta.description,
+          comps: [],
+          matchCount: 0,
+          divisions: new Set(),
+        });
+      }
+      const entry = map.get(gender)!;
+      entry.comps.push(c);
+      entry.divisions.add(resolveCalendarDivision(c));
+      entry.matchCount += matchCountByComp.get(c.id) || 0;
+    }
+    return Array.from(map.values()).sort((a, b) => (a.id === 'Masculino' ? -1 : b.id === 'Masculino' ? 1 : 0));
+  }, [sportCompetitions, matchCountByComp]);
+
+  // Competitions strictly scoped to selected Modalidade + Género
+  const genderCompetitions = useMemo(() => {
+    if (!selectedSport || !selectedGender) return [];
+    return sportCompetitions.filter((c) => resolveCalendarGender(c) === selectedGender);
+  }, [sportCompetitions, selectedSport, selectedGender]);
+
+  // LEVEL 3: Available Divisões strictly within selected Modalidade + Género
+  const availableDivisions = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; comps: Competition[]; matchCount: number; seasons: Set<string> }
+    >();
+    for (const c of genderCompetitions) {
+      const divId = resolveCalendarDivision(c);
+      if (!map.has(divId)) {
+        map.set(divId, { id: divId, comps: [], matchCount: 0, seasons: new Set() });
+      }
+      const entry = map.get(divId)!;
+      entry.comps.push(c);
+      if (c.season) entry.seasons.add(c.season);
+      entry.matchCount += matchCountByComp.get(c.id) || 0;
+    }
+    return Array.from(map.values())
+      .map((entry) => ({
+        ...entry,
+        meta: getCalendarDivisionMeta(entry.id),
+      }))
+      .sort((a, b) => a.meta.order - b.meta.order || a.meta.label.localeCompare(b.meta.label, locale));
+  }, [genderCompetitions, matchCountByComp, locale]);
+
+  // Competitions strictly scoped to selected Modalidade + Género + Divisão
+  const divisionCompetitions = useMemo(() => {
+    if (!selectedSport || !selectedGender || !selectedDivision) return [];
+    return genderCompetitions.filter((c) => resolveCalendarDivision(c) === selectedDivision);
+  }, [genderCompetitions, selectedSport, selectedGender, selectedDivision]);
+
+  // LEVEL 4: Available Épocas Desportivas strictly within selected Modalidade + Género + Divisão
+  const availableSeasons = useMemo(() => {
+    const map = new Map<string, { season: string; comps: Competition[]; matchCount: number }>();
+    for (const c of divisionCompetitions) {
+      const season = c.season || 'Atual';
+      if (!map.has(season)) {
+        map.set(season, { season, comps: [], matchCount: 0 });
+      }
+      const entry = map.get(season)!;
+      entry.comps.push(c);
+      entry.matchCount += matchCountByComp.get(c.id) || 0;
+    }
+    return Array.from(map.values()).sort((a, b) => b.season.localeCompare(a.season));
+  }, [divisionCompetitions, matchCountByComp]);
+
+  const effectiveSeason = useMemo(() => {
+    if (selectedSeason && availableSeasons.some((s) => s.season === selectedSeason)) {
+      return selectedSeason;
+    }
+    return availableSeasons[0]?.season || '';
+  }, [selectedSeason, availableSeasons]);
+
+  // Competitions strictly scoped to Modalidade + Género + Divisão + Época
+  const scopedCompetitions = useMemo(() => {
+    if (!effectiveSeason) return divisionCompetitions;
+    return divisionCompetitions.filter((c) => (c.season || 'Atual') === effectiveSeason);
+  }, [divisionCompetitions, effectiveSeason]);
+
+  const effectiveCompId = useMemo(() => {
+    if (selectedCompId && selectedCompId !== 'all') {
+      if (scopedCompetitions.some((c) => c.id === selectedCompId)) {
+        return selectedCompId;
+      }
+    }
+    if (scopedCompetitions.length === 1) {
+      return scopedCompetitions[0].id;
+    }
+    return 'all';
+  }, [selectedCompId, scopedCompetitions]);
+
+  // In admin mode, lock parent compId strictly to the single active competition so add/generate never cross-contaminates
+  useEffect(() => {
+    if (
+      mode === 'admin' &&
+      selectedSport &&
+      selectedGender &&
+      selectedDivision &&
+      scopedCompetitions.length === 1 &&
+      selectedCompId !== scopedCompetitions[0].id
+    ) {
+      onChangeCompId(scopedCompetitions[0].id);
+    }
+  }, [mode, selectedSport, selectedGender, selectedDivision, scopedCompetitions, selectedCompId, onChangeCompId]);
+
+  const selectedComp: Competition | undefined =
+    effectiveCompId !== 'all'
+      ? scopedCompetitions.find((c) => c.id === effectiveCompId)
+      : undefined;
+
+  // All matches strictly scoped to Modalidade -> Género -> Divisão -> Época -> (Competição)
   const compScopedMatches = useMemo(() => {
+    const allowedIds = new Set(scopedCompetitions.map((c) => c.id));
     const list =
-      selectedCompId === 'all'
-        ? boardMatches
-        : boardMatches.filter((m) => m.competitionId === selectedCompId);
+      effectiveCompId === 'all'
+        ? boardMatches.filter((m) => allowedIds.has(m.competitionId))
+        : boardMatches.filter((m) => m.competitionId === effectiveCompId);
     return [...list].sort(
       (a, b) => a.round - b.round || a.date.localeCompare(b.date) || a.time.localeCompare(b.time)
     );
-  }, [boardMatches, selectedCompId]);
+  }, [boardMatches, scopedCompetitions, effectiveCompId]);
 
   // Determine initial month that actually has matches for great first impression
   const defaultMonthDate = useMemo(() => {
@@ -192,7 +399,7 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
   const [viewYear, setViewYear] = useState(() => defaultMonthDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(() => defaultMonthDate.getMonth());
 
-  // Sync month when competition changes so calendar shows real matches immediately
+  // Sync month whenever any hierarchy level changes
   useEffect(() => {
     setViewYear(defaultMonthDate.getFullYear());
     setViewMonth(defaultMonthDate.getMonth());
@@ -200,19 +407,18 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
     setSeriesFilter('');
     setProvinceFilter('');
     setRoundFilter('');
-    setDivisionFilter('');
-  }, [selectedCompId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [effectiveCompId, selectedSport, selectedGender, selectedDivision, effectiveSeason]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Distinct categories from competitions
+  // Distinct categories from competitions in selected scope
   const categoryOptions = useMemo(() => {
     const set = new Set<CompetitionCategory>();
-    boardCompetitions.forEach((c) => {
-      if (selectedCompId === 'all' || c.id === selectedCompId) {
+    scopedCompetitions.forEach((c) => {
+      if (effectiveCompId === 'all' || c.id === effectiveCompId) {
         set.add(c.category);
       }
     });
     return Array.from(set);
-  }, [boardCompetitions, selectedCompId]);
+  }, [scopedCompetitions, effectiveCompId]);
 
   // Distinct series / groups / rounds
   const seriesOptions = useMemo(() => {
@@ -236,17 +442,6 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, locale));
   }, [compScopedMatches, getStadium, getClub, locale]);
 
-  // Distinct division tiers from competitions
-  const divisionOptions = useMemo(() => {
-    const set = new Set<string>();
-    boardCompetitions.forEach((c) => {
-      if (selectedCompId === 'all' || c.id === selectedCompId) {
-        set.add(c.divisionTier || (c.category === 'ii_divisao' ? 'ii_divisao' : 'i_divisao'));
-      }
-    });
-    return Array.from(set);
-  }, [boardCompetitions, selectedCompId]);
-
   // Distinct round numbers sorted ascending 1 -> Última Jornada
   const roundOptions = useMemo(() => {
     const set = new Set<number>();
@@ -256,14 +451,12 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
     return Array.from(set).sort((a, b) => a - b);
   }, [compScopedMatches]);
 
-  // Matches filtered by search, category, series, division, province, round, date range
+  // Matches filtered by search, category, series, province, round, date range
   const gridMatches = useMemo(() => {
     const q = teamQuery.trim().toLowerCase();
     return compScopedMatches.filter((m) => {
       const comp = getCompetition(m.competitionId);
       if (categoryFilter && comp?.category !== categoryFilter) return false;
-      const divTier = comp?.divisionTier || (comp?.category === 'ii_divisao' ? 'ii_divisao' : 'i_divisao');
-      if (divisionFilter && divTier !== divisionFilter) return false;
       const seriesLabel = m.roundLabel ? tDynamic(m.roundLabel) : `${t('calBoard.roundPrefix')} ${m.round}`;
       if (seriesFilter && seriesLabel !== seriesFilter) return false;
       if (roundFilter && String(m.round) !== roundFilter) return false;
@@ -280,7 +473,7 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
       }
       return true;
     });
-  }, [compScopedMatches, categoryFilter, divisionFilter, seriesFilter, roundFilter, provinceFilter, fromDate, toDate, teamQuery, getClub, getCompetition, getStadium, t, tDynamic]);
+  }, [compScopedMatches, categoryFilter, seriesFilter, roundFilter, provinceFilter, fromDate, toDate, teamQuery, getClub, getCompetition, getStadium, t, tDynamic]);
 
   // Left filtered list also respects selectedDay when user clicks a calendar cell
   const listMatches = useMemo(() => {
@@ -304,12 +497,12 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
     return Array.from(map.entries()).map(([key, val]) => ({ key, ...val }));
   }, [listMatches, locale, t, tDynamic]);
 
-  // Grouped by division tier then round ordered 1 -> last round
+  // Grouped by division tier then round ordered 1 -> last round (using canonical resolver)
   const groupedByDivisionAndRound = useMemo(() => {
     const divMap = new Map<string, Map<number, Match[]>>();
     for (const m of gridMatches) {
       const comp = getCompetition(m.competitionId);
-      const div = comp?.divisionTier || (comp?.category === 'ii_divisao' ? 'ii_divisao' : 'i_divisao');
+      const div = resolveCalendarDivision(comp);
       let roundMap = divMap.get(div);
       if (!roundMap) {
         roundMap = new Map<number, Match[]>();
@@ -320,12 +513,8 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
       roundMap.set(m.round, arr);
     }
 
-    // Sort divisions: i_divisao first, ii_divisao second, others after
-    const divOrder = ['i_divisao', 'ii_divisao', 'regional', 'provincial', 'distrital', 'taca', 'especial'];
     const sortedDivs = Array.from(divMap.keys()).sort((a, b) => {
-      const idxA = divOrder.indexOf(a);
-      const idxB = divOrder.indexOf(b);
-      return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+      return getCalendarDivisionMeta(a).order - getCalendarDivisionMeta(b).order;
     });
 
     return sortedDivs.map((division) => {
@@ -348,7 +537,7 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
           return {
             round,
             title:
-              customLabels.length === 1 && selectedCompId !== 'all'
+              customLabels.length === 1 && effectiveCompId !== 'all'
                 ? customLabels[0]
                 : `${t('calBoard.roundPrefix')} ${round}`,
             minDate,
@@ -358,26 +547,14 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
           };
         });
 
-      const divLabel =
-        division === 'i_divisao'
-          ? 'I Divisão (Moçambola)'
-          : division === 'ii_divisao'
-          ? 'II Divisão'
-          : division === 'provincial'
-          ? 'Fases Provinciais'
-          : division === 'distrital'
-          ? 'Fases Distritais'
-          : division === 'taca'
-          ? 'Taça de Moçambique'
-          : division.toUpperCase();
-
+      const meta = getCalendarDivisionMeta(division);
       return {
         division,
-        divLabel,
+        divLabel: meta.label,
         rounds,
       };
     });
-  }, [gridMatches, getCompetition, selectedCompId, t, tDynamic]);
+  }, [gridMatches, getCompetition, effectiveCompId, t, tDynamic]);
 
   // Map day ISO -> matches for right monthly calendar grid
   const matchesByDay = useMemo(() => {
@@ -421,8 +598,74 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
     setSeriesFilter('');
     setProvinceFilter('');
     setRoundFilter('');
-    setDivisionFilter('');
     setSelectedDay(null);
+  };
+
+  const handleSelectSport = (sport: SportType) => {
+    setSelectedSport(sport);
+    setSelectedGender('');
+    setSelectedDivision('');
+    setSelectedSeason('');
+    onChangeCompId('all');
+    handleResetFilters();
+  };
+
+  const handleSelectGender = (gender: Exclude<Gender, 'Misto'>) => {
+    setSelectedGender(gender);
+    setSelectedDivision('');
+    setSelectedSeason('');
+    onChangeCompId('all');
+    handleResetFilters();
+  };
+
+  const handleSelectDivision = (divId: string) => {
+    setSelectedDivision(divId);
+    const matching = genderCompetitions.filter((c) => resolveCalendarDivision(c) === divId);
+    const seasons = Array.from(new Set(matching.map((c) => c.season || 'Atual'))).sort((a, b) =>
+      b.localeCompare(a)
+    );
+    const nextSeason = seasons[0] || '';
+    setSelectedSeason(nextSeason);
+    const finalMatches = matching.filter((c) => (c.season || 'Atual') === nextSeason);
+    onChangeCompId(finalMatches.length === 1 ? finalMatches[0].id : 'all');
+    handleResetFilters();
+  };
+
+  const handleSelectSeason = (season: string) => {
+    setSelectedSeason(season);
+    const finalMatches = divisionCompetitions.filter((c) => (c.season || 'Atual') === season);
+    onChangeCompId(finalMatches.length === 1 ? finalMatches[0].id : 'all');
+    handleResetFilters();
+  };
+
+  const handleDownloadPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      const sportMeta = getCalendarSportMeta(selectedSport || 'futebol');
+      const divMeta = getCalendarDivisionMeta(selectedDivision || 'i_divisao');
+      const genderLabel = selectedGender || 'Masculino';
+      const summaryParts: string[] = [];
+      if (roundFilter) summaryParts.push(`Jornada ${roundFilter}`);
+      if (provinceFilter) summaryParts.push(provinceFilter);
+      if (teamQuery.trim()) summaryParts.push(`Pesquisa: "${teamQuery.trim()}"`);
+
+      await downloadCalendarA4Pdf({
+        sportLabel: sportMeta.label,
+        genderLabel,
+        divisionId: divMeta.id,
+        divisionLabel: divMeta.label,
+        competitionName: selectedComp ? tComp(selectedComp).name : undefined,
+        seasonLabel: effectiveSeason || undefined,
+        filterSummary: summaryParts.length > 0 ? summaryParts.join(' · ') : undefined,
+        matches: gridMatches,
+        clubs: state.clubs,
+        competitions: scopedCompetitions,
+        stadiums: state.stadiums,
+      });
+    } finally {
+      setExportingPdf(false);
+    }
   };
 
   const handlePrevMonth = () => {
@@ -476,47 +719,474 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
   const canMutate = mode === 'admin' && canEdit && !isSelectedCompArchived;
   let runningIndex = 0;
 
+  const activeSportMeta = selectedSport ? getCalendarSportMeta(selectedSport) : null;
+  const activeDivMeta = selectedDivision ? getCalendarDivisionMeta(selectedDivision) : null;
+  const isHierarchyComplete = Boolean(selectedSport && selectedGender && selectedDivision);
+  const fullHierarchyLabel = [
+    activeSportMeta?.label,
+    selectedGender,
+    activeDivMeta?.label,
+    effectiveSeason,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  // Step-by-step selector: Modalidade -> Género -> Divisão -> Época -> Calendário
+  if (!isHierarchyComplete && availableSports.length > 0) {
+    const activeStep = !selectedSport ? 1 : !selectedGender ? 2 : 3;
+
+    return (
+      <div className="space-y-5">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 sm:p-7 shadow-xs space-y-6">
+          {/* Header + Breadcrumb Steps */}
+          <div className="pb-4 border-b border-[#E2E8F0] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#0B6633] mb-1">
+                  <Trophy className="w-3.5 h-3.5" />
+                  Calendários Independentes por Modalidade, Género e Divisão
+                </span>
+                <h2 className="font-display font-extrabold text-2xl sm:text-[28px] tracking-tight text-[#1E293B]">
+                  {activeStep === 1 && '1. Selecione a Modalidade'}
+                  {activeStep === 2 && `2. Selecione o Género (${activeSportMeta?.label})`}
+                  {activeStep === 3 && `3. Selecione a Divisão (${activeSportMeta?.label} · ${selectedGender})`}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#64748B] mt-1">
+                  Cada modalidade, género, divisão e época tem o seu próprio calendário exclusivo, sem misturar jogos de competições diferentes.
+                </p>
+              </div>
+              {activeStep > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeStep === 3) {
+                      setSelectedGender('');
+                      setSelectedDivision('');
+                    } else {
+                      setSelectedSport('');
+                      setSelectedGender('');
+                      setSelectedDivision('');
+                    }
+                    setSelectedSeason('');
+                    onChangeCompId('all');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#E2E8F0] text-xs font-bold text-[#1E293B] cursor-pointer shrink-0 self-start sm:self-center"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Voltar</span>
+                </button>
+              )}
+            </div>
+
+            {/* Interactive 4-step breadcrumb strip */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSport('');
+                  setSelectedGender('');
+                  setSelectedDivision('');
+                  setSelectedSeason('');
+                  onChangeCompId('all');
+                }}
+                className={`px-2.5 py-1 rounded border transition-colors cursor-pointer ${
+                  activeStep === 1
+                    ? 'bg-[#0B6633] text-white border-[#0B6633]'
+                    : 'bg-[#ECFDF5] text-[#0B6633] border-[#BBF7D0]'
+                }`}
+              >
+                1. Modalidade{activeSportMeta ? `: ${activeSportMeta.label}` : ''}
+              </button>
+              <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
+              <button
+                type="button"
+                disabled={!selectedSport}
+                onClick={() => {
+                  if (!selectedSport) return;
+                  setSelectedGender('');
+                  setSelectedDivision('');
+                  setSelectedSeason('');
+                  onChangeCompId('all');
+                }}
+                className={`px-2.5 py-1 rounded border transition-colors ${
+                  activeStep === 2
+                    ? 'bg-[#0B6633] text-white border-[#0B6633] cursor-pointer'
+                    : selectedGender
+                    ? 'bg-[#ECFDF5] text-[#0B6633] border-[#BBF7D0] cursor-pointer'
+                    : 'bg-[#F8FAFC] text-[#94A3B8] border-[#E2E8F0] cursor-not-allowed'
+                }`}
+              >
+                2. Género{selectedGender ? `: ${selectedGender}` : ''}
+              </button>
+              <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
+              <span
+                className={`px-2.5 py-1 rounded border ${
+                  activeStep === 3
+                    ? 'bg-[#0B6633] text-white border-[#0B6633]'
+                    : 'bg-[#F8FAFC] text-[#94A3B8] border-[#E2E8F0]'
+                }`}
+              >
+                3. Divisão
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
+              <span className="px-2.5 py-1 rounded border bg-[#F8FAFC] text-[#94A3B8] border-[#E2E8F0]">
+                4. Época & Calendário
+              </span>
+            </div>
+          </div>
+
+          {/* STEP 1: Modalidade */}
+          {activeStep === 1 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {availableSports.map(({ id, meta, comps, matchCount, genders }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleSelectSport(id)}
+                  className="group text-start rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] hover:bg-white hover:border-[#0B6633] hover:shadow-md p-5 transition-all flex flex-col justify-between gap-4 cursor-pointer"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-1 rounded text-[11px] font-extrabold uppercase tracking-wide ${meta.badgeClass}`}
+                      >
+                        {meta.shortLabel}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#64748B]">
+                        {Array.from(genders).join(' · ')}
+                      </span>
+                    </div>
+                    <h3 className="font-display font-extrabold text-xl text-[#0F172A] group-hover:text-[#0B6633] transition-colors">
+                      {meta.label}
+                    </h3>
+                    <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
+                      {meta.description}
+                    </p>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#334155] tabular-nums">
+                      {comps.length} {comps.length === 1 ? 'competição' : 'competições'} · {matchCount}{' '}
+                      {matchCount === 1 ? 'jogo' : 'jogos'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-extrabold text-[#0B6633] group-hover:translate-x-0.5 transition-transform">
+                      Escolher
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* STEP 2: Género */}
+          {activeStep === 2 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {availableGenders.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => handleSelectGender(g.id)}
+                  className="group text-start rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] hover:bg-white hover:border-[#0B6633] hover:shadow-md p-6 transition-all flex flex-col justify-between gap-4 cursor-pointer"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-extrabold uppercase tracking-wide ${
+                          g.id === 'Feminino'
+                            ? 'bg-[#9D174D] text-white'
+                            : 'bg-[#0B4A9E] text-white'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        {g.label}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#64748B]">
+                        {activeSportMeta?.label}
+                      </span>
+                    </div>
+                    <h3 className="font-display font-extrabold text-xl text-[#0F172A] group-hover:text-[#0B6633] transition-colors">
+                      {activeSportMeta?.label} {g.label}
+                    </h3>
+                    <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
+                      {g.description} ({g.divisions.size} {g.divisions.size === 1 ? 'divisão' : 'divisões'} separadas)
+                    </p>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#334155] tabular-nums">
+                      {g.comps.length} {g.comps.length === 1 ? 'competição' : 'competições'} · {g.matchCount}{' '}
+                      {g.matchCount === 1 ? 'jogo' : 'jogos'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-extrabold text-[#0B6633] group-hover:translate-x-0.5 transition-transform">
+                      Ver Divisões
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* STEP 3: Divisão */}
+          {activeStep === 3 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {availableDivisions.map(({ id, meta, comps, matchCount, seasons }) => {
+                const seasonText = Array.from(seasons).join(' / ');
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleSelectDivision(id)}
+                    className="group text-start rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] hover:bg-white hover:border-[#0B6633] hover:shadow-md p-5 transition-all flex flex-col justify-between gap-4 cursor-pointer"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded text-[11px] font-extrabold uppercase tracking-wide ${meta.badgeClass}`}
+                        >
+                          {meta.shortLabel}
+                        </span>
+                        {seasonText && (
+                          <span className="text-[11px] font-semibold text-[#64748B] tabular-nums">
+                            {seasonText}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-display font-extrabold text-lg text-[#0F172A] group-hover:text-[#0B6633] transition-colors">
+                        {meta.label}
+                      </h3>
+                      <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
+                        {activeSportMeta?.label} · {selectedGender} — {meta.description}
+                      </p>
+                    </div>
+
+                    <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[#334155] tabular-nums">
+                        {matchCount === 0
+                          ? 'Sem jogos agendados'
+                          : `${comps.length} ${comps.length === 1 ? 'competição' : 'competições'} · ${matchCount} ${matchCount === 1 ? 'jogo' : 'jogos'}`}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-extrabold text-[#0B6633] group-hover:translate-x-0.5 transition-transform">
+                        Abrir
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Official Notice Banner */}
+        <div className="rounded-lg border border-amber-300 bg-gradient-to-r from-amber-50 via-[#FFFBEB] to-emerald-50/70 px-4 py-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-8 h-8 rounded-full bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+              <Info className="w-4 h-4" />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+                {t('calBoard.noticeBadge')}
+              </p>
+              <p className="text-xs sm:text-[13px] font-semibold text-[#1E293B] leading-snug">
+                {t('calBoard.noticeQualifier')}
+              </p>
+              <p className="text-xs sm:text-[13px] font-bold text-[#92400E] leading-snug">
+                {t('calBoard.noticeFirstDiv')}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {/* Top Header: Title + Competition selector (matching reference layout) */}
+      {/* Strict 4-Level Hierarchy Bar: Modalidade -> Género -> Divisão -> Época */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg p-3 shadow-xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSport('');
+                setSelectedGender('');
+                setSelectedDivision('');
+                setSelectedSeason('');
+                onChangeCompId('all');
+                handleResetFilters();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#D1D5DB] bg-[#F8FAFC] hover:bg-[#E2E8F0] text-xs font-bold text-[#1E293B] cursor-pointer shrink-0"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Modalidades</span>
+            </button>
+
+            <div className="h-5 w-px bg-[#E2E8F0] hidden sm:block" />
+
+            {/* Modalidade switcher */}
+            <div className="inline-flex flex-wrap items-center gap-1">
+              {availableSports.map(({ id, meta }) => {
+                const active = selectedSport === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleSelectSport(id)}
+                    className={`px-2.5 py-1 rounded text-xs font-bold border transition-colors cursor-pointer ${
+                      active
+                        ? `${meta.badgeClass} border-transparent`
+                        : 'bg-white border-[#D1D5DB] text-[#334155] hover:border-[#0B6633]'
+                    }`}
+                  >
+                    {meta.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
+
+            {/* Género switcher */}
+            <div className="inline-flex items-center gap-1">
+              {availableGenders.map((g) => {
+                const active = selectedGender === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => handleSelectGender(g.id)}
+                    className={`px-2.5 py-1 rounded text-xs font-bold border transition-colors cursor-pointer ${
+                      active
+                        ? g.id === 'Feminino'
+                          ? 'bg-[#9D174D] text-white border-transparent'
+                          : 'bg-[#0B4A9E] text-white border-transparent'
+                        : 'bg-white border-[#D1D5DB] text-[#334155] hover:border-[#0B6633]'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Época Desportiva selector */}
+            {availableSeasons.length > 0 && (
+              <select
+                aria-label="Selecionar Época Desportiva"
+                value={effectiveSeason}
+                onChange={(e) => handleSelectSeason(e.target.value)}
+                className="bg-[#F8FAFC] border border-[#CBD5E1] rounded-md px-2.5 py-1.5 text-xs font-bold text-[#1E293B] focus:outline-none focus:border-[#0B6633] cursor-pointer"
+              >
+                {availableSeasons.map((s) => (
+                  <option key={s.season} value={s.season}>
+                    Época {s.season}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Download PDF (A4) CTA */}
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={exportingPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#0B6633] hover:bg-[#094D26] disabled:opacity-60 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0"
+              title="Descarregar este calendário exclusivo em PDF (papel A4)"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
+              <span>{exportingPdf ? 'A gerar PDF…' : 'Descarregar PDF (A4)'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Divisão switcher strictly scoped to Modalidade + Género */}
+        <div className="pt-2 border-t border-[#F1F5F9] flex flex-wrap items-center gap-1.5">
+          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B] me-1">
+            Divisão:
+          </span>
+          {availableDivisions.map(({ id, meta, matchCount }) => {
+            const active = selectedDivision === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleSelectDivision(id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? `${meta.badgeClass} border-transparent shadow-xs`
+                    : 'bg-white border-[#D1D5DB] text-[#334155] hover:border-[#0B6633]'
+                }`}
+              >
+                <span>{meta.shortLabel}</span>
+                <span
+                  className={`text-[10px] font-extrabold tabular-nums px-1.5 py-0.5 rounded ${
+                    active ? 'bg-white/20 text-white' : 'bg-[#F1F5F9] text-[#475569]'
+                  }`}
+                >
+                  {matchCount}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Top Header: Exclusive Calendar Title + Scoped Competition selector */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {!hideTopTitle ? (
-          <h1 className="font-display font-extrabold text-2xl sm:text-[28px] tracking-tight text-[#1E293B]">
-            {t('calBoard.title')}
-          </h1>
+          <div>
+            <h1 className="font-display font-extrabold text-2xl sm:text-[26px] tracking-tight text-[#1E293B]">
+              {fullHierarchyLabel || t('calBoard.title')}
+            </h1>
+            <p className="text-xs text-[#64748B] font-medium mt-0.5">
+              {gridMatches.length} {gridMatches.length === 1 ? 'jogo' : 'jogos'} neste calendário exclusivo · Sem mistura entre modalidades, géneros ou divisões
+            </p>
+          </div>
         ) : (
-          <div className="text-sm font-bold text-[#334155]">{t('calBoard.title')}</div>
+          <div className="text-sm font-bold text-[#334155]">
+            {fullHierarchyLabel || t('calBoard.title')}
+          </div>
         )}
 
-        <div className="relative min-w-[230px] max-w-full sm:max-w-[340px]">
-          <select
-            aria-label={t('calendar.leagueLabel')}
-            value={selectedCompId}
-            onChange={(e) => onChangeCompId(e.target.value)}
-            className="w-full appearance-none bg-white border border-[#D1D5DB] rounded-md px-3.5 py-2.5 pr-9 text-xs font-bold uppercase tracking-wide text-[#1E293B] shadow-sm hover:border-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#1CA64C]/30 cursor-pointer"
-          >
-            {allowAllComps && (
-              <option value="all">{t('calBoard.allComps')}</option>
-            )}
-            {boardCompetitions.map((c) => {
-              const lc = tComp(c);
-              return (
-                <option key={c.id} value={c.id}>
-                  {c.category === 'africano' ? '🌍 ' : ''}
-                  {lc.name}
-                  {c.archived
-                    ? ` — ${t('comp.archivedConsulta')}`
-                    : c.awaitingTeamsUpdate
-                    ? ` — ${t('comp.standbyTeams')}`
-                    : ''}
-                </option>
-              );
-            })}
-          </select>
-          <span className="pointer-events-none absolute inset-y-0 end-3 flex items-center text-[#64748B] text-[10px]">
-            ▼
-          </span>
-        </div>
+        {scopedCompetitions.length > 0 && (
+          <div className="relative min-w-[230px] max-w-full sm:max-w-[360px]">
+            <select
+              aria-label={t('calendar.leagueLabel')}
+              value={effectiveCompId}
+              onChange={(e) => onChangeCompId(e.target.value)}
+              className="w-full appearance-none bg-white border border-[#D1D5DB] rounded-md px-3.5 py-2.5 pr-9 text-xs font-bold uppercase tracking-wide text-[#1E293B] shadow-sm hover:border-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#1CA64C]/30 cursor-pointer"
+            >
+              {scopedCompetitions.length > 1 && (
+                <option value="all">Todas as provas desta divisão/época</option>
+              )}
+              {scopedCompetitions.map((c) => {
+                const lc = tComp(c);
+                return (
+                  <option key={c.id} value={c.id}>
+                    {lc.name}
+                    {c.archived
+                      ? ` — ${t('comp.archivedConsulta')}`
+                      : c.awaitingTeamsUpdate
+                      ? ` — ${t('comp.standbyTeams')}`
+                      : ''}
+                  </option>
+                );
+              })}
+            </select>
+            <span className="pointer-events-none absolute inset-y-0 end-3 flex items-center text-[#64748B] text-[10px]">
+              ▼
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Action Toolbar: View mode switcher + Search + Province + Round + Minimal line icon buttons */}
@@ -569,28 +1239,6 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
               </button>
             )}
           </div>
-
-          <select
-            aria-label="Divisão"
-            value={divisionFilter}
-            onChange={(e) => setDivisionFilter(e.target.value)}
-            className="bg-white border border-[#D1D5DB] rounded-md px-2.5 py-1.5 text-xs font-semibold text-[#1E293B] focus:outline-none focus:border-[#1CA64C] cursor-pointer"
-          >
-            <option value="">Todas as Divisões (I, II...)</option>
-            {divisionOptions.map((div) => (
-              <option key={div} value={div}>
-                {div === 'i_divisao'
-                  ? 'I Divisão (Moçambola)'
-                  : div === 'ii_divisao'
-                  ? 'II Divisão'
-                  : div === 'provincial'
-                  ? 'Fase Provincial'
-                  : div === 'taca'
-                  ? 'Taça'
-                  : div.toUpperCase()}
-              </option>
-            ))}
-          </select>
 
           <select
             aria-label={t('calBoard.provinceLabel')}
@@ -760,18 +1408,38 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
           )}
 
           {groupedByDivisionAndRound.length === 0 ? (
-            <div className="bg-white border border-[#E2E8F0] rounded-lg py-12 text-center text-xs text-[#64748B]">
-              {t('calBoard.noMatches')}
+            <div className="bg-white border border-[#E2E8F0] rounded-lg py-12 px-4 text-center space-y-2">
+              <p className="text-sm font-bold text-[#1E293B]">
+                Ainda não existem jogos agendados para {fullHierarchyLabel || 'esta competição'}.
+              </p>
+              <p className="text-xs text-[#64748B]">
+                Este calendário é exclusivo e permanece separado de todas as outras modalidades, géneros e divisões.
+              </p>
+              {canMutate && onAddManual && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={onAddManual}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#0B6633] hover:bg-[#094D26] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <PlusSquare className="w-3.5 h-3.5" />
+                    <span>Agendar primeiro jogo</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-6">
               {groupedByDivisionAndRound.map((divGroup) => {
                 return (
                   <div key={divGroup.division} className="space-y-3.5">
-                    {/* Division Header (I Divisão, II Divisão, etc.) */}
-                    <div className="bg-[#0B6633] text-white px-4 py-2 rounded-md font-display font-black text-sm sm:text-base tracking-wide flex items-center justify-between shadow-xs">
-                      <span>🏆 {divGroup.divLabel}</span>
-                      <span className="text-xs bg-white/20 px-2 py-0.5 rounded font-bold">
+                    {/* Exclusive hierarchy header */}
+                    <div className="bg-[#0B6633] text-white px-4 py-2 rounded-md font-display font-black text-sm sm:text-base tracking-wide flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                      <span>
+                        🏆 {activeSportMeta?.label} · {selectedGender} · {divGroup.divLabel}
+                        {effectiveSeason ? ` (${effectiveSeason})` : ''}
+                      </span>
+                      <span className="text-xs bg-white/20 px-2 py-0.5 rounded font-bold tabular-nums">
                         {divGroup.rounds.reduce((acc, r) => acc + r.matches.length, 0)} Jogos
                       </span>
                     </div>

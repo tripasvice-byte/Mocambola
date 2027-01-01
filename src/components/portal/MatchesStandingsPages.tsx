@@ -1,10 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Filter, MapPin } from 'lucide-react';
+import { Calendar, CheckCircle2, FileDown, Filter, Loader2, MapPin } from 'lucide-react';
 import { AFRICAN_COUNTRIES } from '../../data/africanClubsData';
 import { TODAY_ISO } from '../../data/seedData';
 import { useLiveNow } from '../../hooks/useLiveNow';
 import { useMocambola } from '../../store/MocambolaContext';
-import { Match, Player } from '../../types';
+import { Match, Player, SportType } from '../../types';
+import {
+  downloadCalendarA4Pdf,
+  getCalendarDivisionMeta,
+  getCalendarSportMeta,
+  resolveCalendarDivision,
+  resolveCalendarGender,
+  resolveCalendarSport,
+} from '../../utils/calendarPdf';
 import { computeGroupedStandings, DEFAULT_TIEBREAKERS, getLiveMatchClock, TIEBREAKER_LABELS } from '../../utils/football';
 import { isCompetitionBlockedForPublic, isPlayerBlockedForPublic } from '../../utils/competitionEngine';
 import { ClubCrest } from '../shared/ClubCrest';
@@ -23,6 +31,11 @@ export const MatchesPage: React.FC<{
   const [compFilter, setCompFilter] = useState(initialCompetitionId || 'all');
   const [groupBy, setGroupBy] = useState<'competicao' | 'data'>('competicao');
   const [calendarView, setCalendarView] = useState<'board' | 'list'>('board');
+  const [listSport, setListSport] = useState<SportType | ''>('');
+  const [listGender, setListGender] = useState<'Masculino' | 'Feminino' | ''>('');
+  const [listDivision, setListDivision] = useState<string>('');
+  const [listSeason, setListSeason] = useState<string>('');
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [resultRound, setResultRound] = useState<string>('latest');
   const [resultDate, setResultDate] = useState<string>('all');
   const hasLiveMatches = useMemo(
@@ -47,6 +60,86 @@ export const MatchesPage: React.FC<{
   const visibleCompIds = useMemo(
     () => new Set(visibleCompetitions.map((c) => c.id)),
     [visibleCompetitions]
+  );
+
+  const availableListSports = useMemo(() => {
+    const set = new Set<SportType>();
+    for (const c of visibleCompetitions) set.add(resolveCalendarSport(c));
+    return Array.from(set)
+      .map((s) => getCalendarSportMeta(s))
+      .sort((a, b) => a.order - b.order);
+  }, [visibleCompetitions]);
+
+  const effectiveListSport: SportType = useMemo(() => {
+    if (listSport && availableListSports.some((s) => s.id === listSport)) return listSport;
+    return availableListSports[0]?.id || 'futebol';
+  }, [listSport, availableListSports]);
+
+  const listSportCompetitions = useMemo(
+    () => visibleCompetitions.filter((c) => resolveCalendarSport(c) === effectiveListSport),
+    [visibleCompetitions, effectiveListSport]
+  );
+
+  const availableListGenders = useMemo(() => {
+    const set = new Set<'Masculino' | 'Feminino'>();
+    for (const c of listSportCompetitions) set.add(resolveCalendarGender(c));
+    return Array.from(set).sort((a, b) => (a === 'Masculino' ? -1 : b === 'Masculino' ? 1 : 0));
+  }, [listSportCompetitions]);
+
+  const effectiveListGender: 'Masculino' | 'Feminino' = useMemo(() => {
+    if (listGender && availableListGenders.includes(listGender)) return listGender;
+    return availableListGenders[0] || 'Masculino';
+  }, [listGender, availableListGenders]);
+
+  const listGenderCompetitions = useMemo(
+    () => listSportCompetitions.filter((c) => resolveCalendarGender(c) === effectiveListGender),
+    [listSportCompetitions, effectiveListGender]
+  );
+
+  const availableListDivisions = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of listGenderCompetitions) {
+      const divId = resolveCalendarDivision(c);
+      map.set(divId, (map.get(divId) || 0) + 1);
+    }
+    return Array.from(map.keys())
+      .map((id) => getCalendarDivisionMeta(id))
+      .sort((a, b) => a.order - b.order);
+  }, [listGenderCompetitions]);
+
+  const effectiveListDivision = useMemo(() => {
+    if (listDivision && availableListDivisions.some((d) => d.id === listDivision)) {
+      return listDivision;
+    }
+    return availableListDivisions[0]?.id || 'i_divisao';
+  }, [listDivision, availableListDivisions]);
+
+  const listDivisionOnlyCompetitions = useMemo(
+    () => listGenderCompetitions.filter((c) => resolveCalendarDivision(c) === effectiveListDivision),
+    [listGenderCompetitions, effectiveListDivision]
+  );
+
+  const availableListSeasons = useMemo(
+    () =>
+      Array.from(new Set(listDivisionOnlyCompetitions.map((c) => c.season || 'Atual'))).sort((a, b) =>
+        b.localeCompare(a)
+      ),
+    [listDivisionOnlyCompetitions]
+  );
+
+  const effectiveListSeason = useMemo(() => {
+    if (listSeason && availableListSeasons.includes(listSeason)) return listSeason;
+    return availableListSeasons[0] || '';
+  }, [listSeason, availableListSeasons]);
+
+  const listDivisionCompetitions = useMemo(
+    () =>
+      tab === 'calendario' && calendarView === 'list'
+        ? listDivisionOnlyCompetitions.filter(
+            (c) => !effectiveListSeason || (c.season || 'Atual') === effectiveListSeason
+          )
+        : visibleCompetitions,
+    [tab, calendarView, listDivisionOnlyCompetitions, effectiveListSeason, visibleCompetitions]
   );
 
   // Base finished matches for Resultados filters
@@ -102,6 +195,10 @@ export const MatchesPage: React.FC<{
       );
     }
     let list = state.matches.filter((m) => visibleCompIds.has(m.competitionId));
+    if (tab === 'calendario' && calendarView === 'list') {
+      const divCompIds = new Set(listDivisionCompetitions.map((c) => c.id));
+      list = list.filter((m) => divCompIds.has(m.competitionId));
+    }
     if (compFilter !== 'all') {
       list = list.filter((m) => m.competitionId === compFilter);
     }
@@ -111,7 +208,32 @@ export const MatchesPage: React.FC<{
       list = list.filter((m) => m.status === 'em_direto');
     }
     return list.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-  }, [state.matches, visibleCompIds, compFilter, tab, resultsAfterRound, effectiveResultDate]);
+  }, [state.matches, visibleCompIds, listDivisionCompetitions, calendarView, compFilter, tab, resultsAfterRound, effectiveResultDate]);
+
+  const handleDownloadListPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      const sportMeta = getCalendarSportMeta(effectiveListSport);
+      const divMeta = getCalendarDivisionMeta(effectiveListDivision);
+      const selectedComp =
+        compFilter !== 'all' ? listDivisionCompetitions.find((c) => c.id === compFilter) : undefined;
+      await downloadCalendarA4Pdf({
+        sportLabel: sportMeta.label,
+        genderLabel: effectiveListGender,
+        divisionId: divMeta.id,
+        divisionLabel: divMeta.label,
+        competitionName: selectedComp ? tComp(selectedComp).name : undefined,
+        seasonLabel: effectiveListSeason || undefined,
+        matches: filtered,
+        clubs: state.clubs,
+        competitions: listDivisionCompetitions,
+        stadiums: state.stadiums,
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   // Group results hierarchically by Jornada -> Date
   const groupedResultsByRoundAndDate = useMemo(() => {
@@ -194,31 +316,105 @@ export const MatchesPage: React.FC<{
           </p>
         </div>
         {!(tab === 'calendario' && calendarView === 'board') && (
-          <select
-            aria-label={t('matches.allCompetitions')}
-            value={compFilter}
-            onChange={(e) => {
-              setCompFilter(e.target.value);
-              setResultRound('latest');
-              setResultDate('all');
-            }}
-            className="text-xs font-medium border border-[#D1D5DB] rounded px-3 py-2 bg-white min-w-[230px]"
-          >
-            <option value="all">{t('matches.allCompetitions')}</option>
-            {visibleCompetitions.map((c) => {
-              const lc = tComp(c);
-              return (
-                <option key={c.id} value={c.id}>
-                  {lc.name}
-                  {c.archived
-                    ? ` — ${t('comp.archivedConsulta')}`
-                    : c.awaitingTeamsUpdate
-                    ? ` — ${t('comp.standbyTeams')}`
-                    : ''}
-                </option>
-              );
-            })}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {tab === 'calendario' && calendarView === 'list' && (
+              <>
+                <select
+                  aria-label="Selecionar Modalidade"
+                  value={effectiveListSport}
+                  onChange={(e) => {
+                    setListSport(e.target.value as SportType);
+                    setListGender('');
+                    setListDivision('');
+                    setListSeason('');
+                    setCompFilter('all');
+                  }}
+                  className="text-xs font-bold border border-[#CBD5E1] text-[#0F172A] rounded px-3 py-2 bg-white cursor-pointer"
+                >
+                  {availableListSports.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Selecionar Género"
+                  value={effectiveListGender}
+                  onChange={(e) => {
+                    setListGender(e.target.value as 'Masculino' | 'Feminino');
+                    setListDivision('');
+                    setListSeason('');
+                    setCompFilter('all');
+                  }}
+                  className="text-xs font-bold border border-[#CBD5E1] text-[#0F172A] rounded px-3 py-2 bg-white cursor-pointer"
+                >
+                  {availableListGenders.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Selecionar Divisão"
+                  value={effectiveListDivision}
+                  onChange={(e) => {
+                    setListDivision(e.target.value);
+                    setListSeason('');
+                    setCompFilter('all');
+                  }}
+                  className="text-xs font-bold border border-[#0B6633] text-[#0B6633] rounded px-3 py-2 bg-[#ECFDF5] cursor-pointer"
+                >
+                  {availableListDivisions.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+                {availableListSeasons.length > 0 && (
+                  <select
+                    aria-label="Selecionar Época"
+                    value={effectiveListSeason}
+                    onChange={(e) => {
+                      setListSeason(e.target.value);
+                      setCompFilter('all');
+                    }}
+                    className="text-xs font-bold border border-[#CBD5E1] text-[#0F172A] rounded px-3 py-2 bg-white cursor-pointer"
+                  >
+                    {availableListSeasons.map((season) => (
+                      <option key={season} value={season}>
+                        Época {season}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            )}
+            <select
+              aria-label={t('matches.allCompetitions')}
+              value={compFilter}
+              onChange={(e) => {
+                setCompFilter(e.target.value);
+                setResultRound('latest');
+                setResultDate('all');
+              }}
+              className="text-xs font-medium border border-[#D1D5DB] rounded px-3 py-2 bg-white min-w-[210px]"
+            >
+              <option value="all">{t('matches.allCompetitions')}</option>
+              {listDivisionCompetitions.map((c) => {
+                const lc = tComp(c);
+                return (
+                  <option key={c.id} value={c.id}>
+                    {lc.name}
+                    {c.archived
+                      ? ` — ${t('comp.archivedConsulta')}`
+                      : c.awaitingTeamsUpdate
+                      ? ` — ${t('comp.standbyTeams')}`
+                      : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
         )}
       </div>
 
@@ -268,30 +464,45 @@ export const MatchesPage: React.FC<{
               </button>
             </div>
             {calendarView === 'list' && (
-              <div className="inline-flex rounded border border-[#D1D5DB] bg-white overflow-hidden">
+              <>
+                <div className="inline-flex rounded border border-[#D1D5DB] bg-white overflow-hidden">
+                  <button
+                    onClick={() => setGroupBy('competicao')}
+                    className={`px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      groupBy === 'competicao' ? 'bg-[#111318] text-white' : 'text-[#5A6270] hover:bg-[#F8F9FA]'
+                    }`}
+                  >
+                    {t('matches.byComp')}
+                  </button>
+                  <button
+                    onClick={() => setGroupBy('data')}
+                    className={`px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      groupBy === 'data' ? 'bg-[#111318] text-white' : 'text-[#5A6270] hover:bg-[#F8F9FA]'
+                    }`}
+                  >
+                    {t('matches.byDate')}
+                  </button>
+                </div>
                 <button
-                  onClick={() => setGroupBy('competicao')}
-                  className={`px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                    groupBy === 'competicao' ? 'bg-[#111318] text-white' : 'text-[#5A6270] hover:bg-[#F8F9FA]'
-                  }`}
+                  type="button"
+                  onClick={handleDownloadListPdf}
+                  disabled={exportingPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0B6633] hover:bg-[#094D26] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                 >
-                  {t('matches.byComp')}
+                  {exportingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{exportingPdf ? 'A gerar PDF…' : 'PDF (A4)'}</span>
                 </button>
-                <button
-                  onClick={() => setGroupBy('data')}
-                  className={`px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                    groupBy === 'data' ? 'bg-[#111318] text-white' : 'text-[#5A6270] hover:bg-[#F8F9FA]'
-                  }`}
-                >
-                  {t('matches.byDate')}
-                </button>
-              </div>
+              </>
             )}
           </div>
         )}
       </div>
 
-      {/* Split Calendar Board matching reference design */}
+      {/* Split Calendar Board separated by division */}
       {tab === 'calendario' && calendarView === 'board' && (
         <div className="mb-6">
           <MatchCalendarBoard
@@ -302,6 +513,7 @@ export const MatchesPage: React.FC<{
               setResultRound('latest');
               setResultDate('all');
             }}
+            competitionsOverride={visibleCompetitions}
             allowAllComps={true}
             canEdit={false}
             onSelectMatch={onSelectMatch}

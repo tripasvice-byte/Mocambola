@@ -45,6 +45,7 @@ import {
   MatchEventType,
   MatchStatus,
   Player,
+  SportType,
 } from '../../types';
 import {
   canAccessModule,
@@ -1191,7 +1192,19 @@ export const CompetitionsModule: React.FC = () => {
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <label className="block">
+                  <span className="font-semibold block mb-1">Modalidade</span>
+                  <select
+                    value={editing.sport || 'futebol'}
+                    onChange={(e) => setEditing({ ...editing, sport: e.target.value as SportType })}
+                    className="w-full border border-[#D1D5DB] rounded px-2.5 py-2 bg-white"
+                  >
+                    <option value="futebol">Futebol</option>
+                    <option value="basquetebol">Basquetebol</option>
+                    <option value="futsal">Futsal</option>
+                  </select>
+                </label>
                 <label className="block">
                   <span className="font-semibold block mb-1">Nível / Divisão</span>
                   <select
@@ -1199,8 +1212,9 @@ export const CompetitionsModule: React.FC = () => {
                     onChange={(e) => setEditing({ ...editing, divisionTier: e.target.value as DivisionTier })}
                     className="w-full border border-[#D1D5DB] rounded px-2.5 py-2 bg-white"
                   >
-                    <option value="i_divisao">I Divisão Nacional (Moçambola)</option>
-                    <option value="ii_divisao">II Divisão Nacional</option>
+                    <option value="i_divisao">1.ª Divisão Nacional</option>
+                    <option value="ii_divisao">2.ª Divisão Nacional</option>
+                    <option value="iii_divisao">3.ª Divisão</option>
                     <option value="provincial">Campeonato Provincial</option>
                     <option value="distrital">Campeonato Distrital</option>
                     <option value="taca">Taça / Eliminatória</option>
@@ -1829,9 +1843,14 @@ export const CalendarModule: React.FC = () => {
             onSubmit={handleAddManual}
             className="bg-white rounded-md border border-[#CBD5E1] w-full max-w-lg overflow-hidden text-xs shadow-xl"
           >
-            <div className="bg-[#363A38] text-white px-4 py-3 flex items-center justify-between">
-              <h3 className="font-display font-bold text-sm">{t('calendar.addManualBtn')}</h3>
-              <button type="button" onClick={() => setShowManual(false)} className="cursor-pointer">
+            <div className="bg-[#363A38] text-white px-4 py-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-display font-bold text-sm">{t('calendar.addManualBtn')}</h3>
+                <p className="text-[11px] text-white/75 truncate">
+                  {comp.name} · Época {comp.season}
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowManual(false)} className="cursor-pointer shrink-0">
                 <X className="w-4 h-4" />
               </button>
             </div>

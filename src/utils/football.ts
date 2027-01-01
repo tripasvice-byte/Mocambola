@@ -1314,7 +1314,10 @@ export function performJanFirstSeasonRollover(
   const preparedCompetitions: Competition[] = [];
   for (const comp of state.competitions) {
     if (comp.archived) continue;
-    const isTopNational = comp.category === 'nacional' && comp.divisionTier === 'i_divisao';
+    const isTopNational =
+      (!comp.sport || comp.sport === 'futebol') &&
+      comp.category === 'nacional' &&
+      comp.divisionTier === 'i_divisao';
     const nextCompId = comp.id.includes(`-${previousYear}`)
       ? comp.id.replace(`-${previousYear}`, `-${targetYear}`)
       : `${comp.id}-${targetYear}`;

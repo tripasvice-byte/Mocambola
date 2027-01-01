@@ -15,7 +15,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
     alt="Moçambola Logo"
     width={size}
     height={size}
-    className={`object-contain shrink-0 rounded-[4px] bg-white/95 p-0.5 shadow-xs ${className}`}
+    className={`object-contain shrink-0 drop-shadow-xs ${className}`}
     style={{ width: size, height: size }}
     referrerPolicy="no-referrer"
   />

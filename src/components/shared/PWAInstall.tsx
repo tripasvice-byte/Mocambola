@@ -122,9 +122,9 @@ export const PWAInstallGate: React.FC<{ children: React.ReactNode }> = ({ childr
         {/* Official App Icon & Title */}
         <div className="flex flex-col items-center text-center mb-6">
           <img
-            src="/assets/aistudio/mocambola_2026_3fb4fab1.png"
+            src="/pwa-192x192.png"
             alt="MOÇAMBOLA"
-            className="w-24 h-24 rounded-2xl bg-white p-1.5 object-contain shadow-2xl mb-3"
+            className="w-24 h-24 object-contain drop-shadow-2xl mb-3"
           />
           <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FF4B44] mb-1">
             {t('pwa.requiredBadge')}
@@ -133,7 +133,7 @@ export const PWAInstallGate: React.FC<{ children: React.ReactNode }> = ({ childr
             {t('pwa.gateTitle')}
           </h1>
           <p className="text-xs text-white/70 mt-2.5 leading-relaxed max-w-sm">
-            {t('pwa.gateSubtitle')}
+            {t('pwa.gateSubtitle')} Após instalar, o ícone oficial MOÇAMBOLA fica visível na tela principal do telefone.
           </p>
         </div>
 

@@ -120,7 +120,7 @@ import {
 
 const STORAGE_KEY = 'mocambola_integrated_db_v1';
 const SEED_VERSION_KEY = 'mocambola_seed_version_v1';
-const SEED_DATA_VERSION = 'mocambola-27-28-devmode-v1';
+const SEED_DATA_VERSION = 'mocambola-27-28-sport-div-v1';
 const LANG_STORAGE_KEY = 'mocambola_lang_v1';
 const SESSION_PERSIST_KEY = 'mocambola_remembered_user_v1';
 const SESSION_TEMP_KEY = 'mocambola_session_user_v1';
@@ -801,6 +801,7 @@ function loadInitialState(): MocambolaState {
 
           return {
             ...comp,
+            sport: comp.sport || seedComp?.sport,
             leagueScope: comp.leagueScope || seedComp?.leagueScope,
             divisionTier: comp.divisionTier || seedComp?.divisionTier,
             groups: comp.groups || seedComp?.groups,
@@ -822,6 +823,18 @@ function loadInitialState(): MocambolaState {
                 : comp.totalRounds,
           };
         });
+
+        // Ensure independent 1st/2nd/3rd division calendars exist for Futebol & Basquetebol (M/F)
+        const existingCompIds = new Set(parsed.competitions.map((c) => c.id));
+        for (const seedComp of seed.competitions) {
+          if (
+            !existingCompIds.has(seedComp.id) &&
+            (seedComp.id.startsWith('comp-fut-') || seedComp.id.startsWith('comp-basket-'))
+          ) {
+            parsed.competitions.push(seedComp);
+            existingCompIds.add(seedComp.id);
+          }
+        }
 
         parsed.transfers = (parsed.transfers || []).map((tr) => ({
           ...tr,

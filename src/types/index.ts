@@ -12,10 +12,13 @@ export type CompetitionCategory =
   | 'particular'
   | 'africano';
 
+export type SportType = 'futebol' | 'basquetebol' | 'futsal';
+
 export type DivisionTier =
   | 'i_divisao'
-  | 'regional'
   | 'ii_divisao'
+  | 'iii_divisao'
+  | 'regional'
   | 'provincial'
   | 'distrital'
   | 'taca'
@@ -178,6 +181,7 @@ export interface Competition {
   name: string;
   shortName: string;
   category: CompetitionCategory;
+  sport?: SportType;
   divisionTier?: DivisionTier;
   ageGroup: AgeGroup;
   gender: Gender;

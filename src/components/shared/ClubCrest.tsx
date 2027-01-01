@@ -289,8 +289,8 @@ export const ClubCrest: React.FC<ClubCrestProps> = ({
         decoding="sync"
         fetchPriority="high"
         onError={() => setImgFailed(true)}
-        className={`relative shrink-0 object-contain rounded-[4px] bg-white drop-shadow-xs transition-transform duration-200 ease-out hover:scale-125 hover:z-20 hover:drop-shadow-md ${className}`}
-        style={{ width: size, height: size, padding: size >= 44 ? 2 : 1 }}
+        className={`relative shrink-0 object-contain drop-shadow-xs transition-transform duration-200 ease-out hover:scale-125 hover:z-20 hover:drop-shadow-md ${className}`}
+        style={{ width: size, height: size }}
       />
     );
   }

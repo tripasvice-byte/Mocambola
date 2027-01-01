@@ -30,6 +30,49 @@ export default defineConfig(() => {
     2
   );
 
+  const pwaManifest = {
+    id: '/',
+    name: 'MOÇAMBOLA — Futebol Moçambicano',
+    short_name: 'MOÇAMBOLA',
+    description:
+      'Sistema Integrado de Gestão do Futebol Moçambicano: jogos em direto, resultados, classificações, clubes, jogadores e competições nacionais.',
+    theme_color: '#0B0E14',
+    background_color: '#0B0E14',
+    display: 'standalone' as const,
+    display_override: ['standalone', 'minimal-ui'] as ('standalone' | 'minimal-ui')[],
+    orientation: 'any' as const,
+    start_url: '/',
+    scope: '/',
+    lang: 'pt',
+    categories: ['sports', 'news'],
+    icons: [
+      {
+        src: '/pwa-192x192.png',
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/pwa-512x512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/pwa-maskable-192x192.png',
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+      {
+        src: '/pwa-maskable-512x512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+    ],
+  };
+
   return {
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
@@ -47,6 +90,20 @@ export default defineConfig(() => {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.end(versionPayload);
           });
+          server.middlewares.use('/manifest.webmanifest', (_req, res) => {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.end(JSON.stringify(pwaManifest, null, 2));
+          });
+        },
+        transformIndexHtml(html, ctx) {
+          if (ctx.server) {
+            return html.replace(
+              '</head>',
+              '  <link rel="manifest" href="/manifest.webmanifest" />\n  </head>'
+            );
+          }
+          return html;
         },
         closeBundle(error?: Error): void {
           if (error) return;
@@ -63,44 +120,10 @@ export default defineConfig(() => {
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
+          'pwa-maskable-192x192.png',
           'pwa-maskable-512x512.png',
         ],
-        manifest: {
-          id: '/',
-          name: 'MOÇAMBOLA — Futebol Moçambicano',
-          short_name: 'MOÇAMBOLA',
-          description:
-            'Sistema Integrado de Gestão do Futebol Moçambicano: jogos em direto, resultados, classificações, clubes, jogadores e Liga Africana.',
-          theme_color: '#0B0E14',
-          background_color: '#0B0E14',
-          display: 'standalone',
-          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
-          orientation: 'any',
-          start_url: '/',
-          scope: '/',
-          lang: 'pt',
-          categories: ['sports', 'news'],
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        manifest: pwaManifest,
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
           globIgnores: ['**/version.json'],

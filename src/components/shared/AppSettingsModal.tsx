@@ -513,7 +513,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
                 <img
                   src="/assets/aistudio/mocambola_2026_3fb4fab1.png"
                   alt="MOÇAMBOLA"
-                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-contain bg-white border-2 border-[#F5C518]/60 shadow-md shrink-0 p-1"
+                  className="w-16 h-16 sm:w-20 sm:h-20 object-contain drop-shadow-md shrink-0"
                 />
                 <div className="min-w-0 space-y-1.5">
                   <h3 className="text-2xl sm:text-3xl text-white leading-none">
