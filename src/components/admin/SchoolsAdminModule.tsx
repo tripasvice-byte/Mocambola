@@ -587,6 +587,8 @@ export const SchoolsAdminModule: React.FC = () => {
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2.5">
                           <ClubCrest
+                            clubId={team.id}
+                            logoUrl={team.logoUrl}
                             shortName={team.shortName}
                             primaryColor={team.primaryColor}
                             secondaryColor={team.secondaryColor}

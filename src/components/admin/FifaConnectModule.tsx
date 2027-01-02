@@ -475,11 +475,17 @@ export const FifaConnectModule: React.FC = () => {
           : `MOC-CLB-${sc.fifaClubId.toUpperCase()}`;
 
         if (clubDup.matchedInternalClub) {
-          saveClub({
-            ...clubDup.matchedInternalClub,
-            internalId: internalClubId,
-            fifaClubId: sc.fifaClubId,
-          });
+          saveClub(
+            {
+              ...clubDup.matchedInternalClub,
+              internalId: internalClubId,
+              fifaClubId: sc.fifaClubId,
+            },
+            {
+              source: 'sync_automatic',
+              reason: 'Sincronização FIFA Connect (sem sobrescrever dados oficiais)',
+            }
+          );
           recordsUpdated++;
           duplicatesPrevented++;
         } else {
@@ -827,11 +833,17 @@ export const FifaConnectModule: React.FC = () => {
 
     setBusyAction('save_club_link');
     try {
-      saveClub({
-        ...club,
-        internalId,
-        fifaClubId: cleanId || undefined,
-      });
+      saveClub(
+        {
+          ...club,
+          internalId,
+          fifaClubId: cleanId || undefined,
+        },
+        {
+          source: 'manual_authorized',
+          reason: 'Associação manual FIFA Club ID',
+        }
+      );
       await saveFifaConnectClubToFirestore({
         id: `club_${internalId}`,
         internalId,
@@ -1306,6 +1318,8 @@ export const FifaConnectModule: React.FC = () => {
                     <td className="py-2.5 px-4">
                       <div className="flex items-center gap-2.5">
                         <ClubCrest
+                          clubId={row.club.id}
+                          logoUrl={row.club.logoUrl}
                           shortName={row.club.shortName}
                           primaryColor={row.club.primaryColor}
                           secondaryColor={row.club.secondaryColor}

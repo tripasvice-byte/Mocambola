@@ -2075,6 +2075,8 @@ export const ClubExclusivePortal: React.FC<ClubExclusivePortalProps> = ({
                           </span>
                           {home && (
                             <ClubCrest
+                              clubId={home.id}
+                              logoUrl={home.logoUrl}
                               shortName={home.shortName}
                               primaryColor={home.primaryColor}
                               secondaryColor={home.secondaryColor}
@@ -2097,6 +2099,8 @@ export const ClubExclusivePortal: React.FC<ClubExclusivePortalProps> = ({
                         <div className="flex items-center gap-2 min-w-0">
                           {away && (
                             <ClubCrest
+                              clubId={away.id}
+                              logoUrl={away.logoUrl}
                               shortName={away.shortName}
                               primaryColor={away.primaryColor}
                               secondaryColor={away.secondaryColor}

@@ -503,6 +503,8 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
                             <span className="flex items-center gap-1.5 min-w-0">
                               {home && (
                                 <ClubCrest
+                                  clubId={home.id}
+                                  logoUrl={home.logoUrl}
                                   shortName={home.shortName}
                                   primaryColor={home.primaryColor}
                                   secondaryColor={home.secondaryColor}
@@ -519,6 +521,8 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
                               <span className="truncate">{away?.shortName || m.awayClubId}</span>
                               {away && (
                                 <ClubCrest
+                                  clubId={away.id}
+                                  logoUrl={away.logoUrl}
                                   shortName={away.shortName}
                                   primaryColor={away.primaryColor}
                                   secondaryColor={away.secondaryColor}
@@ -632,6 +636,8 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
                                 <span className="flex items-center gap-1.5 font-semibold text-[#111827]">
                                   {cl && (
                                     <ClubCrest
+                                      clubId={cl.id}
+                                      logoUrl={cl.logoUrl}
                                       shortName={cl.shortName}
                                       primaryColor={cl.primaryColor}
                                       secondaryColor={cl.secondaryColor}
@@ -932,6 +938,8 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
                                   <span className="flex items-center gap-2 font-bold text-[#111827]">
                                     {cl && (
                                       <ClubCrest
+                                        clubId={cl.id}
+                                        logoUrl={cl.logoUrl}
                                         shortName={cl.shortName}
                                         primaryColor={cl.primaryColor}
                                         secondaryColor={cl.secondaryColor}
@@ -1026,6 +1034,8 @@ export const LeagueDedicatedPage: React.FC<LeagueDedicatedPageProps> = ({
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <ClubCrest
+                            clubId={cl.id}
+                            logoUrl={cl.logoUrl}
                             shortName={cl.shortName}
                             primaryColor={cl.primaryColor}
                             secondaryColor={cl.secondaryColor}

@@ -1330,6 +1330,8 @@ export const StandingsPage: React.FC<{
                               <div className="flex items-center gap-2.5">
                                 {club && (
                                   <ClubCrest
+                                    clubId={club.id}
+                                    logoUrl={club.logoUrl}
                                     shortName={club.shortName}
                                     primaryColor={club.primaryColor}
                                     secondaryColor={club.secondaryColor}
@@ -1617,6 +1619,8 @@ export const StatsPage: React.FC<{
                     >
                       {club && (
                         <ClubCrest
+                          clubId={club.id}
+                          logoUrl={club.logoUrl}
                           shortName={club.shortName}
                           primaryColor={club.primaryColor}
                           secondaryColor={club.secondaryColor}

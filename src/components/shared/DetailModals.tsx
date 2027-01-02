@@ -406,6 +406,8 @@ export const MatchDetailModal: React.FC<{
                 <div className="drop-shadow-[0_6px_20px_rgba(0,0,0,0.45)] group-hover:scale-105 transition-transform">
                   {home && (
                     <ClubCrest
+                      clubId={home.id}
+                      logoUrl={home.logoUrl}
                       shortName={home.shortName}
                       primaryColor={home.primaryColor}
                       secondaryColor={home.secondaryColor}
@@ -463,6 +465,8 @@ export const MatchDetailModal: React.FC<{
                 <div className="drop-shadow-[0_6px_20px_rgba(0,0,0,0.45)] group-hover:scale-105 transition-transform">
                   {away && (
                     <ClubCrest
+                      clubId={away.id}
+                      logoUrl={away.logoUrl}
                       shortName={away.shortName}
                       primaryColor={away.primaryColor}
                       secondaryColor={away.secondaryColor}
@@ -707,6 +711,8 @@ export const MatchDetailModal: React.FC<{
                       <div className="flex items-center gap-2 min-w-0">
                         {club && (
                           <ClubCrest
+                            clubId={club.id}
+                            logoUrl={club.logoUrl}
                             shortName={club.shortName}
                             primaryColor={club.primaryColor}
                             secondaryColor={club.secondaryColor}

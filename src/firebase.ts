@@ -12,10 +12,16 @@ import firebaseConfig from '../firebase-applet-config.json';
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 function createFirestoreInstance(): Firestore {
+  const isBrowser = typeof window !== 'undefined';
   try {
     return initializeFirestore(
       app,
-      { experimentalAutoDetectLongPolling: true },
+      isBrowser
+        ? {
+            experimentalForceLongPolling: true,
+            experimentalLongPollingOptions: { timeoutSeconds: 20 },
+          }
+        : {},
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -100,7 +106,6 @@ async function testConnection(retried = false) {
         }, 3000);
         return;
       }
-      console.error('Please check your Firebase configuration.');
     }
   }
 }

@@ -1028,6 +1028,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                       </span>
                       {featuredHome && (
                         <ClubCrest
+                          clubId={featuredHome.id}
+                          logoUrl={featuredHome.logoUrl}
                           shortName={featuredHome.shortName}
                           primaryColor={featuredHome.primaryColor}
                           secondaryColor={featuredHome.secondaryColor}
@@ -1053,6 +1055,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                     >
                       {featuredAway && (
                         <ClubCrest
+                          clubId={featuredAway.id}
+                          logoUrl={featuredAway.logoUrl}
                           shortName={featuredAway.shortName}
                           primaryColor={featuredAway.primaryColor}
                           secondaryColor={featuredAway.secondaryColor}
@@ -1127,6 +1131,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                         <div className="flex items-center gap-1 min-w-0">
                           {home && (
                             <ClubCrest
+                              clubId={home.id}
+                              logoUrl={home.logoUrl}
                               shortName={home.shortName}
                               primaryColor={home.primaryColor}
                               secondaryColor={home.secondaryColor}
@@ -1142,6 +1148,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                         <div className="flex items-center gap-1 min-w-0">
                           {away && (
                             <ClubCrest
+                              clubId={away.id}
+                              logoUrl={away.logoUrl}
                               shortName={away.shortName}
                               primaryColor={away.primaryColor}
                               secondaryColor={away.secondaryColor}
@@ -1371,6 +1379,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                           <div className="flex items-center gap-2 min-w-0">
                             {club && (
                               <ClubCrest
+                                clubId={club.id}
+                                logoUrl={club.logoUrl}
                                 shortName={club.shortName}
                                 primaryColor={club.primaryColor}
                                 secondaryColor={club.secondaryColor}
@@ -1578,6 +1588,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                         </span>
                         {home && (
                           <ClubCrest
+                            clubId={home.id}
+                            logoUrl={home.logoUrl}
                             shortName={home.shortName}
                             primaryColor={home.primaryColor}
                             secondaryColor={home.secondaryColor}
@@ -1590,6 +1602,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                         </span>
                         {away && (
                           <ClubCrest
+                            clubId={away.id}
+                            logoUrl={away.logoUrl}
                             shortName={away.shortName}
                             primaryColor={away.primaryColor}
                             secondaryColor={away.secondaryColor}
@@ -1715,6 +1729,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                           <span className="flex items-center gap-1.5 min-w-0">
                             {leaderClub && (
                               <ClubCrest
+                                clubId={leaderClub.id}
+                                logoUrl={leaderClub.logoUrl}
                                 shortName={leaderClub.shortName}
                                 primaryColor={leaderClub.primaryColor}
                                 secondaryColor={leaderClub.secondaryColor}
@@ -1861,6 +1877,8 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                         </span>
                         {club && (
                           <ClubCrest
+                            clubId={club.id}
+                            logoUrl={club.logoUrl}
                             shortName={club.shortName}
                             primaryColor={club.primaryColor}
                             secondaryColor={club.secondaryColor}

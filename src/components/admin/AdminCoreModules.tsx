@@ -77,6 +77,7 @@ import { RoleWorkspaceBanner } from './RoleWorkspaces';
 import { LeagueGovernancePanel } from './LeagueGovernancePanel';
 import {
   checkTeamExclusivity,
+  DIVISION_MISMATCH_ERROR,
   getCompetitionStatusLabel,
 } from '../../utils/competitionEngine';
 
@@ -440,6 +441,9 @@ export const CompetitionsModule: React.FC = () => {
           id: editing.id || '__draft__',
           name: editing.name || 'Nova Competição',
           category: editing.category,
+          divisionTier: editing.divisionTier,
+          sport: editing.sport,
+          gender: editing.gender,
           season: editing.season,
           province: editing.province,
           district: editing.district,
@@ -1429,6 +1433,9 @@ export const CompetitionsModule: React.FC = () => {
                             id: editing.id || '__draft__',
                             name: editing.name || 'Nova Competição',
                             category: editing.category,
+                            divisionTier: editing.divisionTier,
+                            sport: editing.sport,
+                            gender: editing.gender,
                             season: editing.season,
                             province: editing.province,
                             district: editing.district,
@@ -1499,6 +1506,7 @@ export const CalendarModule: React.FC = () => {
   const [compId, setCompId] = useState(scoped.competitions[0]?.id || '');
   const [startDate, setStartDate] = useState(`${CURRENT_SEASON_START_YEAR}-01-09`);
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
   const [showGenerator, setShowGenerator] = useState(false);
   const [africanCountryFilter, setAfricanCountryFilter] = useState('ALL');
@@ -1580,10 +1588,16 @@ export const CalendarModule: React.FC = () => {
       state.referees.filter((r) => r.status === 'ativo').map((r) => r.id)
     );
     if (generated.length === 0) {
-      setNotice(`${t('comp.teamsSelected')} >= 2`);
+      setErrorNotice(`${t('comp.teamsSelected')} >= 2`);
       return;
     }
-    addMatchesBatch(generated, comp.id);
+    const batchRes = addMatchesBatch(generated, comp.id);
+    if (!batchRes.ok) {
+      setErrorNotice(batchRes.error || DIVISION_MISMATCH_ERROR);
+      setNotice(null);
+      return;
+    }
+    setErrorNotice(null);
     setNotice(`${comp.name}: ${generated.length} ${t('matches.gamePlural')} (${comp.totalRounds} ${t('calendar.plannedRounds')})`);
     setShowGenerator(false);
   };
@@ -1607,8 +1621,11 @@ export const CalendarModule: React.FC = () => {
 
   const handleAddManual = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!comp || !manual.homeClubId || !manual.awayClubId || manual.homeClubId === manual.awayClubId) return;
-    saveMatch({
+    if (!comp || !manual.homeClubId || !manual.awayClubId || manual.homeClubId === manual.awayClubId) {
+      setErrorNotice(DIVISION_MISMATCH_ERROR);
+      return;
+    }
+    const res = saveMatch({
       competitionId: comp.id,
       round: Number(manual.round) || 1,
       date: manual.date,
@@ -1623,6 +1640,11 @@ export const CalendarModule: React.FC = () => {
       broadcast: manual.broadcast || undefined,
       events: [],
     });
+    if (!res.ok) {
+      setErrorNotice(res.error || DIVISION_MISMATCH_ERROR);
+      return;
+    }
+    setErrorNotice(null);
     setShowManual(false);
     setNotice(t('calendar.addManualBtn'));
   };
@@ -1646,21 +1668,30 @@ export const CalendarModule: React.FC = () => {
           const clubsForTarget = scoped.clubs.filter((c) => target?.clubIds.includes(c.id));
           setManual({
             ...manual,
-            homeClubId: clubsForTarget[0]?.id || scoped.clubs[0]?.id || '',
-            awayClubId: clubsForTarget[1]?.id || scoped.clubs[1]?.id || '',
+            homeClubId: clubsForTarget[0]?.id || '',
+            awayClubId: clubsForTarget[1]?.id || '',
           });
+          setErrorNotice(null);
           setShowGenerator(false);
           setShowManual((v) => !v);
         }}
         onToggleGenerator={() => {
           const target = comp && !comp.archived ? comp : scoped.competitions.find((c) => !c.archived);
           if (target && target.id !== compId) setCompId(target.id);
+          setErrorNotice(null);
           setShowManual(false);
           setShowGenerator((v) => !v);
         }}
         onSaveMatch={(m) => {
-          saveMatch(m);
+          const res = saveMatch(m);
+          if (!res.ok) {
+            setErrorNotice(res.error || DIVISION_MISMATCH_ERROR);
+            setNotice(null);
+            return res;
+          }
+          setErrorNotice(null);
           setNotice(`${t('calBoard.editMatch')}`);
+          return res;
         }}
         onDeleteMatch={(id) => deleteMatch(id)}
       />
@@ -1668,6 +1699,18 @@ export const CalendarModule: React.FC = () => {
       {comp?.archived && (
         <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-300">
           <Lock className="w-3.5 h-3.5" /> {t('rollover.archivedLock')}
+        </div>
+      )}
+
+      {errorNotice && (
+        <div className="px-4 py-3 bg-red-50 border border-red-300 text-red-900 text-xs font-semibold rounded flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{errorNotice}</span>
+          </span>
+          <button type="button" onClick={() => setErrorNotice(null)} className="cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -1805,6 +1848,8 @@ export const CalendarModule: React.FC = () => {
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <ClubCrest
+                                clubId={club.id}
+                                logoUrl={club.logoUrl}
                                 shortName={club.shortName}
                                 primaryColor={club.primaryColor}
                                 secondaryColor={club.secondaryColor}
@@ -1883,14 +1928,29 @@ export const CalendarModule: React.FC = () => {
                   className="w-full border border-[#D1D5DB] rounded px-2 py-1.5"
                 />
               </label>
+              {errorNotice && (
+                <div className="col-span-2 sm:col-span-3 px-3 py-2 rounded bg-red-50 border border-red-300 text-red-900 font-semibold flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{errorNotice}</span>
+                </div>
+              )}
+              {compClubs.length < 2 && (
+                <div className="col-span-2 sm:col-span-3 px-3 py-2 rounded bg-amber-50 border border-amber-300 text-amber-900 font-semibold">
+                  Esta divisão/competição precisa de pelo menos 2 equipas inscritas na época {comp.season} para agendar jogos.
+                </div>
+              )}
               <label className="block col-span-2 sm:col-span-3">
                 <span className="font-semibold block mb-1">{t('common.homeTeam')}</span>
                 <select
                   value={manual.homeClubId}
                   onChange={(e) => setManual({ ...manual, homeClubId: e.target.value })}
-                  className="w-full border border-[#D1D5DB] rounded px-2 py-1.5 bg-white"
+                  disabled={compClubs.length === 0}
+                  className="w-full border border-[#D1D5DB] rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
                 >
-                  {(compClubs.length ? compClubs : scoped.clubs).map((c) => (
+                  {compClubs.length === 0 && (
+                    <option value="">Sem equipas inscritas nesta divisão</option>
+                  )}
+                  {compClubs.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.shortName} - {c.name}
                     </option>
@@ -1902,9 +1962,13 @@ export const CalendarModule: React.FC = () => {
                 <select
                   value={manual.awayClubId}
                   onChange={(e) => setManual({ ...manual, awayClubId: e.target.value })}
-                  className="w-full border border-[#D1D5DB] rounded px-2 py-1.5 bg-white"
+                  disabled={compClubs.length === 0}
+                  className="w-full border border-[#D1D5DB] rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
                 >
-                  {(compClubs.length ? compClubs : scoped.clubs).map((c) => (
+                  {compClubs.length === 0 && (
+                    <option value="">Sem equipas inscritas nesta divisão</option>
+                  )}
+                  {compClubs.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.shortName} - {c.name}
                     </option>
@@ -1922,7 +1986,8 @@ export const CalendarModule: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 bg-[#1CA64C] hover:bg-[#158A3E] text-white font-bold rounded cursor-pointer"
+                disabled={compClubs.length < 2}
+                className="px-4 py-1.5 bg-[#1CA64C] hover:bg-[#158A3E] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded cursor-pointer"
               >
                 {t('common.save')}
               </button>
@@ -2461,13 +2526,13 @@ export const MatchesAdminModule: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E4E6EB]">
                 <div>
                   <div className="flex items-center gap-3 flex-wrap">
-                    {home && <ClubCrest shortName={home.shortName} primaryColor={home.primaryColor} secondaryColor={home.secondaryColor} shieldStyle={home.shieldStyle} size={30} />}
+                    {home && <ClubCrest clubId={home.id} logoUrl={home.logoUrl} shortName={home.shortName} primaryColor={home.primaryColor} secondaryColor={home.secondaryColor} shieldStyle={home.shieldStyle} size={30} />}
                     <span className="font-display font-extrabold text-2xl">{home?.name}</span>
                     <span className="text-xl font-display font-bold text-[#FF4B44] px-2 tabular-nums">
                       {selected.status === 'agendado' ? 'VS' : `${selected.homeScore} – ${selected.awayScore}`}
                     </span>
                     <span className="font-display font-extrabold text-2xl">{away?.name}</span>
-                    {away && <ClubCrest shortName={away.shortName} primaryColor={away.primaryColor} secondaryColor={away.secondaryColor} shieldStyle={away.shieldStyle} size={30} />}
+                    {away && <ClubCrest clubId={away.id} logoUrl={away.logoUrl} shortName={away.shortName} primaryColor={away.primaryColor} secondaryColor={away.secondaryColor} shieldStyle={away.shieldStyle} size={30} />}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] text-[#5A6270]">
                     <MapPin className="w-3.5 h-3.5" />

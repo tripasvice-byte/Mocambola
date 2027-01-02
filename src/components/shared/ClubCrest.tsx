@@ -269,9 +269,9 @@ export const ClubCrest: React.FC<ClubCrestProps> = ({
   const clipId = React.useId().replace(/:/g, '');
   const label = (shortName || 'CLB').slice(0, 4).toUpperCase();
   const key = resolveEmblemKey(clubId, shortName);
-  // Prefer official registered 3D emblem map so stale cached URLs never override the official logos
+  // Always prioritize authorized saved logoUrl; fall back to built-in official emblem map only when unset
   const officialUrl = key ? OFFICIAL_CLUB_LOGOS[key] : undefined;
-  const effectiveLogoUrl = officialUrl || logoUrl;
+  const effectiveLogoUrl = logoUrl || officialUrl;
 
   React.useEffect(() => {
     setImgFailed(false);

@@ -6,7 +6,11 @@ import { PROVINCES } from '../../utils/football';
 import { ClubCrest } from '../shared/ClubCrest';
 import { ClubExclusivePortal, ClubTabId } from './ClubExclusivePortal';
 import { UnderDevelopmentGuard } from '../shared/UnderDevelopmentGuard';
-import { isClubBlockedForPublic, isPlayerBlockedForPublic } from '../../utils/competitionEngine';
+import {
+  isClubBlockedForPublic,
+  isPlayerBlockedForPublic,
+  resolveDivisionId,
+} from '../../utils/competitionEngine';
 
 export const ClubsPage: React.FC<{
   selectedClubId?: string | null;
@@ -32,6 +36,7 @@ export const ClubsPage: React.FC<{
   const { state, t, getClub, getStadium } = useMocambola();
   const [query, setQuery] = useState('');
   const [regionFilter, setRegionFilter] = useState('ALL');
+  const [divisionFilter, setDivisionFilter] = useState<'ALL' | 'i_divisao' | 'ii_divisao' | 'outras'>('ALL');
   const [localTab, setLocalTab] = useState<ClubTabId>(activeTab);
 
   const effectiveTab = onChangeTab ? activeTab : localTab;
@@ -53,9 +58,61 @@ export const ClubsPage: React.FC<{
     [state.clubs, state.leagueVisibility]
   );
 
+  // Strictly derive each club's active division from active senior men's football competitions/enrollments
+  const divisionClubSets = useMemo(() => {
+    const firstDiv = new Set<string>();
+    const secondDiv = new Set<string>();
+    const compMap = new Map(state.competitions.map((c) => [c.id, c]));
+    const isSeniorMensFootball = (comp?: { sport?: string; gender?: string; ageGroup?: string; category?: string }) =>
+      Boolean(
+        comp &&
+          (comp.sport || 'futebol') === 'futebol' &&
+          (comp.gender || 'Masculino') === 'Masculino' &&
+          comp.category !== 'formacao' &&
+          comp.category !== 'feminino'
+      );
+
+    const activeEnrollments = (state.clubEnrollments || []).filter((e) => {
+      if (e.status !== 'ativo') return false;
+      const c = compMap.get(e.competitionId);
+      return c && !c.archived && c.status !== 'arquivada' && isSeniorMensFootball(c);
+    });
+
+    if (activeEnrollments.length > 0) {
+      for (const e of activeEnrollments) {
+        if (e.divisionId === 'i_divisao') firstDiv.add(e.clubId);
+        if (e.divisionId === 'ii_divisao') secondDiv.add(e.clubId);
+      }
+    } else {
+      for (const comp of state.competitions) {
+        if (comp.archived || comp.status === 'arquivada' || !isSeniorMensFootball(comp)) continue;
+        const divId = resolveDivisionId(comp);
+        if (divId === 'i_divisao' && comp.category === 'nacional') {
+          comp.clubIds.forEach((id) => firstDiv.add(id));
+        } else if (divId === 'ii_divisao') {
+          comp.clubIds.forEach((id) => secondDiv.add(id));
+        }
+      }
+    }
+    // Guarantee zero overlap visually as well as structurally
+    for (const id of firstDiv) {
+      secondDiv.delete(id);
+    }
+    return { firstDiv, secondDiv };
+  }, [state.clubEnrollments, state.competitions]);
+
   const filtered = useMemo(
     () =>
       internalClubs.filter((c) => {
+        if (divisionFilter === 'i_divisao' && !divisionClubSets.firstDiv.has(c.id)) return false;
+        if (divisionFilter === 'ii_divisao' && !divisionClubSets.secondDiv.has(c.id)) return false;
+        if (
+          divisionFilter === 'outras' &&
+          (divisionClubSets.firstDiv.has(c.id) || divisionClubSets.secondDiv.has(c.id))
+        ) {
+          return false;
+        }
+
         const q = query.toLowerCase();
         const matchQ =
           !q ||
@@ -67,7 +124,7 @@ export const ClubsPage: React.FC<{
         if (regionFilter === 'ALL' || regionFilter === 'MOZ') return true;
         return c.province === regionFilter;
       }),
-    [internalClubs, query, regionFilter]
+    [internalClubs, query, regionFilter, divisionFilter, divisionClubSets]
   );
 
   if (club && isClubBlockedForPublic(club, state)) {
@@ -136,16 +193,30 @@ export const ClubsPage: React.FC<{
         </div>
       </div>
 
-      {/* Quick scope filter */}
+      {/* Strict division filter tabs */}
       <div className="flex flex-wrap items-center gap-1.5 mb-6">
-        {[
-          { id: 'ALL', label: `Todos os Clubes de Moçambique (${internalClubs.length})` },
-        ].map((item) => (
+        {(
+          [
+            { id: 'ALL', label: `Todos os Clubes (${internalClubs.length})` },
+            {
+              id: 'i_divisao',
+              label: `1.ª Divisão — Moçambola (${
+                internalClubs.filter((c) => divisionClubSets.firstDiv.has(c.id)).length
+              })`,
+            },
+            {
+              id: 'ii_divisao',
+              label: `2.ª Divisão (${
+                internalClubs.filter((c) => divisionClubSets.secondDiv.has(c.id)).length
+              })`,
+            },
+          ] as const
+        ).map((item) => (
           <button
             key={item.id}
-            onClick={() => setRegionFilter(item.id)}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-full border transition-colors cursor-pointer ${
-              regionFilter === item.id
+            onClick={() => setDivisionFilter(item.id)}
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded border transition-colors cursor-pointer ${
+              divisionFilter === item.id
                 ? 'bg-[#FF4B44] border-[#FF4B44] text-white'
                 : 'bg-white border-[#D1D5DB] text-[#374151] hover:border-[#111318]'
             }`}

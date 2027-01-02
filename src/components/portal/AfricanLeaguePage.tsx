@@ -287,6 +287,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
             </div>
             {home && (
               <ClubCrest
+                clubId={home.id}
+                logoUrl={home.logoUrl}
                 shortName={home.shortName}
                 primaryColor={home.primaryColor}
                 secondaryColor={home.secondaryColor}
@@ -318,6 +320,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
           >
             {away && (
               <ClubCrest
+                clubId={away.id}
+                logoUrl={away.logoUrl}
                 shortName={away.shortName}
                 primaryColor={away.primaryColor}
                 secondaryColor={away.secondaryColor}
@@ -506,6 +510,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                                 <div className="flex items-center gap-2">
                                   {c && (
                                     <ClubCrest
+                                      clubId={c.id}
+                                      logoUrl={c.logoUrl}
                                       shortName={c.shortName}
                                       primaryColor={c.primaryColor}
                                       secondaryColor={c.secondaryColor}
@@ -614,6 +620,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                     className="bg-white border border-[#E4E6EB] hover:border-emerald-700 rounded-[3px] p-4 flex flex-col items-center text-center transition-colors cursor-pointer"
                   >
                     <ClubCrest
+                      clubId={c.id}
+                      logoUrl={c.logoUrl}
                       shortName={c.shortName}
                       primaryColor={c.primaryColor}
                       secondaryColor={c.secondaryColor}
@@ -721,6 +729,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                               <div className="flex items-center gap-2">
                                 {c && (
                                   <ClubCrest
+                                    clubId={c.id}
+                                    logoUrl={c.logoUrl}
                                     shortName={c.shortName}
                                     primaryColor={c.primaryColor}
                                     secondaryColor={c.secondaryColor}
@@ -934,6 +944,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                               <div className="flex items-center gap-1.5">
                                 {c && (
                                   <ClubCrest
+                                    clubId={c.id}
+                                    logoUrl={c.logoUrl}
                                     shortName={c.shortName}
                                     primaryColor={c.primaryColor}
                                     secondaryColor={c.secondaryColor}
@@ -1016,6 +1028,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                           >
                             {c && (
                               <ClubCrest
+                                clubId={c.id}
+                                logoUrl={c.logoUrl}
                                 shortName={c.shortName}
                                 primaryColor={c.primaryColor}
                                 secondaryColor={c.secondaryColor}
@@ -1073,6 +1087,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                           <div className="flex items-center gap-1.5">
                             {c && (
                               <ClubCrest
+                                clubId={c.id}
+                                logoUrl={c.logoUrl}
                                 shortName={c.shortName}
                                 primaryColor={c.primaryColor}
                                 secondaryColor={c.secondaryColor}
@@ -1140,6 +1156,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                           >
                             {champ && (
                               <ClubCrest
+                                clubId={champ.id}
+                                logoUrl={champ.logoUrl}
                                 shortName={champ.shortName}
                                 primaryColor={champ.primaryColor}
                                 secondaryColor={champ.secondaryColor}
@@ -1161,6 +1179,8 @@ export const AfricanLeaguePage: React.FC<AfricanLeaguePageProps> = ({
                           >
                             {runner && (
                               <ClubCrest
+                                clubId={runner.id}
+                                logoUrl={runner.logoUrl}
                                 shortName={runner.shortName}
                                 primaryColor={runner.primaryColor}
                                 secondaryColor={runner.secondaryColor}

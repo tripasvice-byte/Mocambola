@@ -18,8 +18,19 @@
         },
         "role": {
           "type": "string",
-          "enum": ["Administrador Global", "Administrador da Entidade Organizadora"],
+          "enum": [
+            "Administrador Global",
+            "Administrador da Entidade Organizadora",
+            "Administrador do Clube",
+            "TI do Clube"
+          ],
           "maxLength": 64
+        },
+        "clubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "ownerUid": {
           "type": "string",
@@ -359,6 +370,377 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "OfficialClub": {
+      "title": "OfficialClub",
+      "description": "Permanent protected official club record (logo and institutional data preserved against automatic overwrite).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "internalId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "shortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "province": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "stadiumId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "founded": {
+          "type": "number"
+        },
+        "president": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 400000
+        },
+        "teamPhotoUrl": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "teamPhotoCaption": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "primaryColor": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "secondaryColor": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "shieldStyle": {
+          "type": "string",
+          "enum": ["classic", "stripes", "sash", "halves", "circle", "chevron"],
+          "maxLength": 20
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "motto": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "historySummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "officialLocked": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "number"
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "updatedByRole": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "internalId",
+        "name",
+        "shortName",
+        "province",
+        "officialLocked",
+        "version",
+        "updatedByName",
+        "updatedByRole",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OfficialClubHistory": {
+      "title": "OfficialClubHistory",
+      "description": "Immutable append-only audit log recording authorized changes to official club logos and data.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "version": {
+          "type": "number"
+        },
+        "operationType": {
+          "type": "string",
+          "enum": [
+            "registo_inicial",
+            "atualizacao_autorizada",
+            "restauracao_backup",
+            "atualizacao_foto_equipa",
+            "protecao_ativada"
+          ],
+          "maxLength": 40
+        },
+        "changedFields": {
+          "type": "array"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "previousLogoRef": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "newLogoRef": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "actorRole": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "clubId",
+        "clubName",
+        "version",
+        "operationType",
+        "changedFields",
+        "summary",
+        "actorUid",
+        "actorEmail",
+        "actorName",
+        "actorRole",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "OfficialClubBackup": {
+      "title": "OfficialClubBackup",
+      "description": "Immutable backup snapshot of an official club's protected logo and institutional data for safe recovery.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "version": {
+          "type": "number"
+        },
+        "backupReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "shortName": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "province": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "stadiumId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "founded": {
+          "type": "number"
+        },
+        "president": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 400000
+        },
+        "primaryColor": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "secondaryColor": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "shieldStyle": {
+          "type": "string",
+          "enum": ["classic", "stripes", "sash", "halves", "circle", "chevron"],
+          "maxLength": 20
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "motto": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "historySummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdByRole": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "clubId",
+        "clubName",
+        "version",
+        "backupReason",
+        "createdByUid",
+        "createdByEmail",
+        "createdByName",
+        "createdByRole",
+        "ownerUid",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -366,7 +748,7 @@
       "schema": {
         "$ref": "#/entities/AdminRecord"
       },
-      "description": "Registry of verified FIFA Connect administrators."
+      "description": "Registry of verified administrators (global, organizing entity, and club-scoped)."
     },
     "/fifa_connect_players/{playerId}": {
       "schema": {
@@ -391,6 +773,24 @@
         "$ref": "#/entities/FifaConnectConfig"
       },
       "description": "Operational sync preferences and incremental cursor state (without credentials)."
+    },
+    "/official_clubs/{clubId}": {
+      "schema": {
+        "$ref": "#/entities/OfficialClub"
+      },
+      "description": "Permanent protected official club logos and institutional records (no personal emails/PII)."
+    },
+    "/official_club_history/{historyId}": {
+      "schema": {
+        "$ref": "#/entities/OfficialClubHistory"
+      },
+      "description": "Immutable append-only history of authorized updates to official club data and logos."
+    },
+    "/official_club_backups/{backupId}": {
+      "schema": {
+        "$ref": "#/entities/OfficialClubBackup"
+      },
+      "description": "Immutable recovery snapshots created before every official club update."
     }
   }
 }

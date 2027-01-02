@@ -318,7 +318,7 @@ function MocambolaApp() {
     ? resolveEmblemKey(watermarkClub.id, watermarkClub.shortName)
     : null;
   const watermarkClubLogoUrl = watermarkClub
-    ? (watermarkKey ? OFFICIAL_CLUB_LOGOS[watermarkKey] : undefined) || watermarkClub.logoUrl || null
+    ? watermarkClub.logoUrl || (watermarkKey ? OFFICIAL_CLUB_LOGOS[watermarkKey] : undefined) || null
     : null;
 
   useEffect(() => {
@@ -352,6 +352,7 @@ function MocambolaApp() {
             >
               <ClubCrest
                 clubId={watermarkClub.id}
+                logoUrl={watermarkClub.logoUrl}
                 shortName={watermarkClub.shortName}
                 primaryColor={watermarkClub.primaryColor}
                 secondaryColor={watermarkClub.secondaryColor}
@@ -398,6 +399,10 @@ function MocambolaApp() {
         {mode === 'admin' ? (
           <AdminShell
             requestedTarget={adminTarget}
+            onOpenPublicClub={(clubId) => {
+              setMode('portal');
+              openClubPortal(clubId, 'visao');
+            }}
             onExitAdmin={() => {
               setMode('portal');
               window.scrollTo({ top: 0, behavior: 'smooth' });

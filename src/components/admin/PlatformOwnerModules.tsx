@@ -33,6 +33,8 @@ import { AdminModuleId, AfricanLanguage, OrganizingEntity } from '../../types';
 import { AFRICAN_LANGUAGES } from '../../utils/i18n';
 import { CURRENT_SEASON, downloadCsv, PROVINCES, uid } from '../../utils/football';
 import { UsersAdminModule } from './AdminSystemModules';
+import { PlatformOwnerDashboardView } from './PlatformOwnerDashboardView';
+import { ClubCrest } from '../shared/ClubCrest';
 
 const PLATFORM_SETTINGS_KEY = 'mocambola_platform_owner_settings_v1';
 
@@ -141,7 +143,7 @@ function loadPlatformSettings(entities: OrganizingEntity[]): PlatformSettingsSta
   return fallback;
 }
 
-function usePlatformSettings() {
+export function usePlatformSettings() {
   const { state } = useMocambola();
   const [settings, setSettings] = useState<PlatformSettingsState>(() =>
     loadPlatformSettings(state.entities)
@@ -193,173 +195,13 @@ function SubTabBar({
 export const PlatformOwnerDashboard: React.FC<{
   onNavigateModule: (mod: AdminModuleId, subTab?: string) => void;
 }> = ({ onNavigateModule }) => {
-  const { state, activeUser, t } = useMocambola();
   const [settings] = usePlatformSettings();
-
-  const storageBytes = useMemo(() => {
-    try {
-      return new Blob([JSON.stringify(state)]).size;
-    } catch {
-      return 0;
-    }
-  }, [state]);
-
-  const activeLicenses = settings.licenses.filter((l) => l.status === 'Ativa').length;
-  const openTickets = settings.tickets.filter((t) => t.status !== 'Resolvido').length;
-
   return (
-    <div className="space-y-5">
-      {/* Executive Tech Banner */}
-      <section className="rounded-md bg-gradient-to-r from-[#041024] via-[#092452] to-[#0E3A7E] text-white p-5 sm:p-6 border border-[#1E3A8A] shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-              {t('plat.dash.badge')}
-            </p>
-            <h1 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight">
-              {t('plat.dash.title')}
-            </h1>
-            <p className="text-xs text-sky-100/85 max-w-2xl">
-              {t('plat.dash.authAs')} <strong>{activeUser.name}</strong> ({activeUser.email}).{' '}
-              {t('plat.dash.desc')}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigateModule('platform_institutions')}
-              className="px-3.5 py-2 rounded bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer transition-colors"
-            >
-              {t('plat.dash.manageInst')}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateModule('platform_infra', 'backup')}
-              className="px-3.5 py-2 rounded bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold cursor-pointer transition-colors"
-            >
-              {t('plat.dash.backups')}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Key Platform KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-        {[
-          { label: t('plat.dash.kpiInst'), value: state.entities.length, sub: t('plat.dash.kpiInstSub'), mod: 'platform_institutions' as AdminModuleId },
-          { label: t('plat.dash.kpiUsers'), value: state.users.length, sub: t('plat.dash.kpiUsersSub'), mod: 'platform_security' as AdminModuleId },
-          { label: t('plat.dash.kpiLic'), value: activeLicenses, sub: `${settings.licenses.length} ${t('plat.dash.contracts')}`, mod: 'platform_subscriptions' as AdminModuleId },
-          { label: t('plat.dash.kpiDb'), value: `${Math.round(storageBytes / 1024)} KB`, sub: `${state.matches.length} ${t('plat.dash.matchesWord')} · ${state.clubs.length} ${t('plat.dash.clubsWord')}`, mod: 'platform_infra' as AdminModuleId },
-          { label: t('plat.dash.kpiTickets'), value: openTickets, sub: `${settings.tickets.length} ${t('plat.dash.totalWord')}`, mod: 'platform_support' as AdminModuleId },
-        ].map((kpi) => (
-          <button
-            key={kpi.mod}
-            type="button"
-            onClick={() => onNavigateModule(kpi.mod)}
-            className="text-start bg-white border border-[#CBD5E1] hover:border-[#0A2558] rounded-md p-4 transition-colors cursor-pointer"
-          >
-            <p className="text-[11px] font-semibold text-[#475569]">{kpi.label}</p>
-            <p className="font-display font-extrabold text-2xl text-[#0F172A] mt-1 tabular-nums">
-              {kpi.value}
-            </p>
-            <p className="text-[11px] text-[#64748B] mt-0.5">{kpi.sub}</p>
-          </button>
-        ))}
-      </div>
-
-      {/* Quick Console Matrix */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-        {[
-          {
-            title: t('menu.grp.admin_plataforma'),
-            desc: t('plat.dash.cardConfigDesc'),
-            icon: Settings,
-            mod: 'platform_config' as AdminModuleId,
-          },
-          {
-            title: t('menu.grp.instituicoes'),
-            desc: t('plat.dash.cardInstDesc'),
-            icon: Building2,
-            mod: 'platform_institutions' as AdminModuleId,
-          },
-          {
-            title: t('menu.grp.utilizadores_seguranca'),
-            desc: t('plat.dash.cardSecDesc'),
-            icon: ShieldCheck,
-            mod: 'platform_security' as AdminModuleId,
-          },
-          {
-            title: t('menu.grp.subscricoes'),
-            desc: t('plat.dash.cardSubDesc'),
-            icon: CreditCard,
-            mod: 'platform_subscriptions' as AdminModuleId,
-          },
-          {
-            title: t('menu.grp.infraestrutura'),
-            desc: t('plat.dash.cardInfraDesc'),
-            icon: Database,
-            mod: 'platform_infra' as AdminModuleId,
-          },
-          {
-            title: t('plat.dash.cardMaintTitle'),
-            desc: t('plat.dash.cardMaintDesc'),
-            icon: Wrench,
-            mod: 'platform_maintenance' as AdminModuleId,
-          },
-        ].map((card) => {
-          const Icon = card.icon;
-          return (
-            <button
-              key={card.mod}
-              type="button"
-              onClick={() => onNavigateModule(card.mod)}
-              className="text-start bg-white border border-[#CBD5E1] hover:border-[#0A2558] hover:shadow-xs rounded-md p-4 flex items-start gap-3 transition-all cursor-pointer"
-            >
-              <div className="w-10 h-10 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#0A2558] flex items-center justify-center shrink-0">
-                <Icon className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="font-display font-bold text-sm text-[#0F172A]">{card.title}</h2>
-                <p className="text-[11px] text-[#475569] mt-1 leading-relaxed">{card.desc}</p>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Clear Separation Notice: System vs Federation Sports Operations */}
-      <div className="rounded-lg border border-[#BFDBFE] bg-gradient-to-r from-[#EFF6FF] via-white to-[#F8FAFC] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5 max-w-2xl">
-          <div className="w-10 h-10 rounded-lg bg-[#0A2558] text-[#F5C518] flex items-center justify-center shrink-0">
-            <Lock className="w-5 h-5" />
-          </div>
-          <div className="space-y-1">
-            <h2 className="font-display font-extrabold text-sm sm:text-base text-[#0F172A]">
-              {t('plat.dash.fedSepTitle')}
-            </h2>
-            <p className="text-xs text-[#475569] leading-relaxed">
-              {t('plat.dash.fedSepDesc')}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigateModule('platform_security', 'users')}
-            className="px-4 py-2 rounded bg-[#0A2558] hover:bg-[#0D337A] text-white text-xs font-bold cursor-pointer transition-colors"
-          >
-            {t('plat.dash.fedSepBtn')}
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigateModule('platform_institutions')}
-            className="px-4 py-2 rounded border border-[#CBD5E1] bg-white hover:bg-[#EFF6FF] text-[#0F172A] text-xs font-bold cursor-pointer transition-colors"
-          >
-            {t('plat.dash.fedSepInstBtn')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <PlatformOwnerDashboardView
+      licenses={settings.licenses}
+      tickets={settings.tickets}
+      onNavigateModule={onNavigateModule}
+    />
   );
 };
 
@@ -585,9 +427,11 @@ export const PlatformConfigModule: React.FC<{ initialSubTab?: string }> = ({ ini
    2. GESTÃO DE INSTITUIÇÕES
 ===================================================================== */
 export const PlatformInstitutionsModule: React.FC<{ initialSubTab?: string }> = ({ initialSubTab }) => {
-  const { state, saveEntity, deleteEntity, t } = useMocambola();
+  const { state, saveEntity, deleteEntity, getClub, t } = useMocambola();
   const [subTab, setSubTab] = useState(initialSubTab || 'all');
   const [suspendedIds, setSuspendedIds] = useState<string[]>([]);
+  const [enrollmentDivisionFilter, setEnrollmentDivisionFilter] = useState<'all' | 'i_divisao' | 'ii_divisao'>('all');
+  const [enrollmentSearch, setEnrollmentSearch] = useState('');
   const [form, setForm] = useState<Omit<OrganizingEntity, 'id'>>({
     name: '',
     shortName: '',
@@ -612,6 +456,27 @@ export const PlatformInstitutionsModule: React.FC<{ initialSubTab?: string }> = 
     return state.entities;
   }, [state.entities, subTab]);
 
+  const filteredEnrollments = useMemo(() => {
+    const q = enrollmentSearch.trim().toLowerCase();
+    return (state.clubEnrollments || [])
+      .filter((enr) => {
+        if (enrollmentDivisionFilter !== 'all' && enr.divisionId !== enrollmentDivisionFilter) return false;
+        if (!q) return true;
+        const c = getClub(enr.clubId);
+        return (
+          (c?.name || enr.clubId).toLowerCase().includes(q) ||
+          enr.season.toLowerCase().includes(q) ||
+          enr.divisionId.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.season.localeCompare(a.season) || a.divisionId.localeCompare(b.divisionId));
+  }, [state.clubEnrollments, enrollmentDivisionFilter, enrollmentSearch, getClub]);
+
+  const clubHistoryEntries = useMemo(
+    () => state.officialClubHistory || [],
+    [state.officialClubHistory]
+  );
+
   return (
     <div className="space-y-4">
       <div>
@@ -624,9 +489,11 @@ export const PlatformInstitutionsModule: React.FC<{ initialSubTab?: string }> = 
         onSelect={setSubTab}
         tabs={[
           { id: 'all', label: `${t('menu.item.inst-all')} (${state.entities.length})` },
+          { id: 'provincial', label: 'Associações de Futebol' },
+          { id: 'national', label: 'Federações e Entidades' },
+          { id: 'enrollments', label: `Inscrições nas Competições (${(state.clubEnrollments || []).length})` },
+          { id: 'history', label: `Histórico dos Clubes (${clubHistoryEntries.length})` },
           { id: 'create', label: t('menu.item.inst-create') },
-          { id: 'national', label: t('menu.item.inst-nat') },
-          { id: 'provincial', label: t('menu.item.inst-prov') },
           { id: 'access', label: t('menu.item.inst-access') },
         ]}
       />
@@ -635,6 +502,208 @@ export const PlatformInstitutionsModule: React.FC<{ initialSubTab?: string }> = 
         <div className="bg-sky-50 border border-sky-300 text-sky-900 rounded px-4 py-2 text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-[#0A2558]" />
           <span>{feedback}</span>
+        </div>
+      )}
+
+      {subTab === 'enrollments' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#CBD5E1] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all' as const, label: 'Todas as Divisões' },
+                { id: 'i_divisao' as const, label: '1.ª Divisão (Moçambola)' },
+                { id: 'ii_divisao' as const, label: '2.ª Divisão' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setEnrollmentDivisionFilter(opt.id)}
+                  className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer transition-colors ${
+                    enrollmentDivisionFilter === opt.id
+                      ? 'bg-[#1D4ED8] text-white'
+                      : 'bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              value={enrollmentSearch}
+              onChange={(e) => setEnrollmentSearch(e.target.value)}
+              placeholder="Pesquisar clube ou época..."
+              className="border border-[#CBD5E1] rounded-md px-3 py-1.5 text-xs min-w-[210px]"
+            />
+          </div>
+
+          <div className="bg-white border border-[#CBD5E1] rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] text-[11px]">
+                  <tr>
+                    <th className="py-2.5 px-4 text-start font-semibold">Clube</th>
+                    <th className="py-2.5 px-3 text-start font-semibold">Divisão</th>
+                    <th className="py-2.5 px-3 text-start font-semibold">Época</th>
+                    <th className="py-2.5 px-3 text-start font-semibold">Estado</th>
+                    <th className="py-2.5 px-4 text-start font-semibold">Nota / Validação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F5F9]">
+                  {filteredEnrollments.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-[#64748B]">
+                        Sem inscrições encontradas para os filtros seleccionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredEnrollments.map((enr) => {
+                      const club = getClub(enr.clubId);
+                      const isDiv1 = enr.divisionId === 'i_divisao';
+                      return (
+                        <tr key={enr.id} className="hover:bg-[#F8FAFC]">
+                          <td className="py-2.5 px-4">
+                            <div className="flex items-center gap-2.5">
+                              {club && (
+                                <ClubCrest
+                                  clubId={club.id}
+                                  logoUrl={club.logoUrl}
+                                  shortName={club.shortName}
+                                  primaryColor={club.primaryColor}
+                                  secondaryColor={club.secondaryColor}
+                                  shieldStyle={club.shieldStyle}
+                                  size={24}
+                                />
+                              )}
+                              <span className="font-semibold text-[#0F172A]">
+                                {club?.name || enr.clubId}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap font-semibold text-[#334155]">
+                            {isDiv1
+                              ? '1.ª Divisão'
+                              : enr.divisionId === 'ii_divisao'
+                              ? '2.ª Divisão'
+                              : enr.divisionId}
+                          </td>
+                          <td className="py-2.5 px-3 tabular-nums text-[#475569] whitespace-nowrap">
+                            {enr.season}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                enr.status === 'ativo'
+                                  ? 'text-emerald-700'
+                                  : enr.status === 'despromovido'
+                                  ? 'text-red-700'
+                                  : enr.status === 'promovido'
+                                  ? 'text-blue-700'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {enr.status === 'ativo'
+                                ? 'Activa'
+                                : enr.status === 'despromovido'
+                                ? 'Despromovido'
+                                : enr.status === 'promovido'
+                                ? 'Promovido'
+                                : 'Histórico'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-[#64748B]">
+                            {enr.note || enr.validatedBy || 'Validação administrativa'}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {(state.divisionCorrectionLog || []).length > 0 && (
+            <div className="bg-white border border-[#CBD5E1] rounded-lg p-4 space-y-2 text-xs">
+              <h2 className="font-display font-bold text-sm text-[#0F172A]">
+                Registo de Correcções de Separação de Divisões
+              </h2>
+              <div className="divide-y divide-[#F1F5F9]">
+                {(state.divisionCorrectionLog || []).slice(0, 10).map((rec) => (
+                  <div key={rec.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[#1E293B]">{rec.description}</span>
+                    <span className="text-[11px] text-[#64748B] tabular-nums">
+                      {rec.season} · {rec.timestamp.slice(0, 10)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === 'history' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#CBD5E1] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div>
+              <h2 className="font-display font-bold text-sm text-[#0F172A]">
+                Histórico de Alterações e Protecção dos Clubes
+              </h2>
+              <p className="text-[#64748B]">
+                Versões protegidas, alterações autorizadas e cópias de segurança guardadas na plataforma.
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-[#0F172A] tabular-nums">
+              {(state.officialClubBackups || []).length} cópia(s) de segurança
+            </span>
+          </div>
+
+          <div className="bg-white border border-[#CBD5E1] rounded-lg divide-y divide-[#E2E8F0] text-xs">
+            {clubHistoryEntries.length === 0 ? (
+              <div className="py-10 text-center text-[#64748B]">
+                Ainda não existem alterações registadas no histórico oficial dos clubes.
+              </div>
+            ) : (
+              clubHistoryEntries.slice(0, 40).map((entry) => {
+                const club = getClub(entry.clubId);
+                return (
+                  <div key={entry.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {club && (
+                        <ClubCrest
+                          clubId={club.id}
+                          logoUrl={club.logoUrl}
+                          shortName={club.shortName}
+                          primaryColor={club.primaryColor}
+                          secondaryColor={club.secondaryColor}
+                          shieldStyle={club.shieldStyle}
+                          size={26}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#0F172A] truncate">
+                          {entry.clubName} <span className="text-[#64748B] font-normal">· v{entry.version}</span>
+                        </p>
+                        <p className="text-[11px] text-[#475569] truncate">
+                          {entry.summary}
+                        </p>
+                        <p className="text-[10px] text-[#64748B]">
+                          {entry.actorName} ({entry.actorRole})
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-end shrink-0 tabular-nums">
+                      <p className="text-[11px] text-[#475569]">{entry.at.slice(0, 10)}</p>
+                      <p className={`text-[10px] font-semibold ${entry.syncedToCloud ? 'text-emerald-700' : 'text-slate-500'}`}>
+                        {entry.syncedToCloud ? 'Sincronizado' : 'Guardado localmente'}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
       )}
 
@@ -696,50 +765,52 @@ export const PlatformInstitutionsModule: React.FC<{ initialSubTab?: string }> = 
         </form>
       )}
 
-      <div className="bg-white border border-[#CBD5E1] rounded-md divide-y divide-[#E2E8F0] text-xs">
-        {filteredEntities.map((ent) => {
-          const isSuspended = suspendedIds.includes(ent.id);
-          return (
-            <div key={ent.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-bold text-[#0F172A]">
-                  {ent.name} <span className="text-[#475569]">({ent.shortName})</span>
-                </p>
-                <p className="text-[11px] text-[#64748B]">
-                  {t('common.level')}: {ent.level} · {ent.province} · {t('common.president')}: {ent.president || '—'} · {ent.email || '—'}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSuspendedIds((prev) =>
-                      prev.includes(ent.id) ? prev.filter((id) => id !== ent.id) : [...prev, ent.id]
-                    )
-                  }
-                  className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
-                    isSuspended
-                      ? 'bg-red-50 text-red-700 border border-red-200'
-                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  }`}
-                >
-                  {isSuspended ? t('plat.inst.suspended') : t('plat.inst.active')}
-                </button>
-                {ent.id !== 'ent-fmf' && (
+      {subTab !== 'enrollments' && subTab !== 'history' && (
+        <div className="bg-white border border-[#CBD5E1] rounded-md divide-y divide-[#E2E8F0] text-xs">
+          {filteredEntities.map((ent) => {
+            const isSuspended = suspendedIds.includes(ent.id);
+            return (
+              <div key={ent.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-bold text-[#0F172A]">
+                    {ent.name} <span className="text-[#475569]">({ent.shortName})</span>
+                  </p>
+                  <p className="text-[11px] text-[#64748B]">
+                    {t('common.level')}: {ent.level} · {ent.province} · {t('common.president')}: {ent.president || '—'} · {ent.email || '—'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => deleteEntity(ent.id)}
-                    className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                    aria-label={t('plat.inst.deleteAria')}
+                    onClick={() =>
+                      setSuspendedIds((prev) =>
+                        prev.includes(ent.id) ? prev.filter((id) => id !== ent.id) : [...prev, ent.id]
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                      isSuspended
+                        ? 'bg-red-50 text-red-700 border border-red-200'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    }`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    {isSuspended ? t('plat.inst.suspended') : t('plat.inst.active')}
                   </button>
-                )}
+                  {ent.id !== 'ent-fmf' && (
+                    <button
+                      type="button"
+                      onClick={() => deleteEntity(ent.id)}
+                      className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                      aria-label={t('plat.inst.deleteAria')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

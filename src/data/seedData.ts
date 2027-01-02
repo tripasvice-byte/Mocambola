@@ -20,6 +20,7 @@ import {
 } from '../types';
 import { CURRENT_SEASON, CURRENT_SEASON_START_YEAR, DEFAULT_TIEBREAKERS } from '../utils/football';
 import { createSeedAccessEditions } from '../utils/accessPathway';
+import { buildEnrollmentsFromCompetitions } from '../utils/competitionEngine';
 import heroStadiumBall from '../assets/images/hero_stadium_ball_1798279996810.jpg';
 import liveFlagFans from '../assets/images/live_flag_fans_1798279998555.jpg';
 import mediaMatchDuel from '../assets/images/media_match_duel_1798279998726.jpg';
@@ -2460,38 +2461,72 @@ const initialAuditLogs: MocambolaState['auditLogs'] = [
 ];
 
 export function createSeedState(): MocambolaState {
+  const isDistritalOrEscolarClub = (c: { id: string; leagueScope?: string; isSchoolTeam?: boolean; entityId?: string }) =>
+    c.leagueScope === 'distrital' ||
+    c.leagueScope === 'escolar' ||
+    c.isSchoolTeam ||
+    c.id.startsWith('dist-') ||
+    c.id.startsWith('sch-team-') ||
+    c.entityId === 'ent-escolar' ||
+    c.entityId?.startsWith('ent-adf-');
+
+  const isDistritalOrEscolarComp = (comp: { id: string; category?: string; leagueScope?: string; entityId?: string }) =>
+    comp.category === 'distrital' ||
+    comp.category === 'escolar' ||
+    comp.leagueScope === 'distrital' ||
+    comp.leagueScope === 'escolar' ||
+    comp.id.startsWith('comp-dist-') ||
+    comp.id.startsWith('comp-escolar-') ||
+    comp.entityId === 'ent-escolar' ||
+    comp.entityId?.startsWith('ent-adf-');
+
+  const cleanEntities = entities.filter(
+    (e) => e.level !== 'distrital' && e.level !== 'escolar' && e.id !== 'ent-escolar' && !e.id.startsWith('ent-adf-')
+  );
+  const cleanSchools: School[] = [];
+  const cleanClubs = clubs.filter((c) => !isDistritalOrEscolarClub(c));
+  const cleanCompetitions = competitions.filter((comp) => !isDistritalOrEscolarComp(comp));
+  const cleanPlayers = players.filter((p) => p.leagueScope !== 'distrital' && p.leagueScope !== 'escolar' && !p.id.startsWith('pl-dist-') && !p.id.startsWith('pl-sch-'));
+  const cleanCoaches = coaches.filter((co) => co.leagueScope !== 'distrital' && co.leagueScope !== 'escolar' && !co.id.startsWith('coa-dist-') && !co.id.startsWith('coa-sch-'));
+  const cleanMatches = [...buildMocambolaMatches(), ...extraMatches].filter(
+    (m) => !m.id.startsWith('m-dist-') && !m.id.startsWith('m-esc-') && !m.competitionId?.includes('dist-') && !m.competitionId?.includes('escolar')
+  );
+  const cleanNews = news.filter((n) => !n.id.startsWith('news-dist-') && !n.id.startsWith('news-esc-') && !n.competitionId?.includes('dist-') && !n.competitionId?.includes('escolar'));
+  const cleanMedia = media.filter((med) => !med.id.startsWith('med-dist-') && !med.id.startsWith('med-esc-') && !med.competitionId?.includes('dist-') && !med.competitionId?.includes('escolar'));
+  const cleanNotifications = initialNotifications.filter((no) => !no.competitionId?.includes('dist-') && !no.competitionId?.includes('escolar'));
+  const cleanUsers = users.filter((u) => !u.email?.includes('escolar@') && !u.email?.includes('distrital@'));
+
   return {
-    entities,
-    competitions,
-    clubs,
-    schools,
-    teams,
-    players,
-    coaches,
-    matches: [...buildMocambolaMatches(), ...extraMatches],
+    entities: cleanEntities,
+    competitions: cleanCompetitions,
+    clubs: cleanClubs,
+    schools: cleanSchools,
+    teams: [],
+    players: cleanPlayers,
+    coaches: cleanCoaches,
+    matches: cleanMatches,
     referees,
     delegates: INITIAL_OFFICIAL_DELEGATES,
     discipline,
     transfers,
     stadiums,
-    news,
+    news: cleanNews,
     newsComments: initialComments,
     polls: initialPolls,
     auditLogs: initialAuditLogs,
     commentsEnabled: true,
-    media,
-    users,
+    media: cleanMedia,
+    users: cleanUsers,
     activeUserId: 'usr-1',
     publicUserId: null,
     activeLeagueScope: 'nacional',
-    notifications: initialNotifications,
+    notifications: cleanNotifications,
     activeSeasonYear: new Date().getFullYear(),
     archivedSeasons: [],
     playerSeasonArchives: [],
     mocambolaAccessEditions: createSeedAccessEditions(),
-    leagueVisibility: {
-      distrital: 'em_desenvolvimento',
-      escolar: 'em_desenvolvimento',
-    },
+    leagueVisibility: {},
+    clubEnrollments: buildEnrollmentsFromCompetitions(cleanCompetitions),
+    divisionCorrectionLog: [],
   };
 }

@@ -102,7 +102,7 @@ export interface MatchCalendarBoardProps {
   onSelectClub?: (clubId: string) => void;
   onAddManual?: () => void;
   onToggleGenerator?: () => void;
-  onSaveMatch?: (match: Match) => void;
+  onSaveMatch?: (match: Match) => void | { ok: boolean; error?: string };
   onDeleteMatch?: (matchId: string) => void;
   hideTopTitle?: boolean;
 }
@@ -154,6 +154,7 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
 
   // Admin inline edit & delete modals
   const [editingMatch, setEditingMatch] = useState<Match | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const boardCompetitions = competitionsOverride || state.competitions;
@@ -1478,63 +1479,58 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
                               </div>
                             </div>
                             <div className="divide-y divide-[#E2E8F0]">
-                              {block.matches.map((m, idx) => {
+                              {block.matches.map((m) => {
                                 const home = getClub(m.homeClubId);
                                 const away = getClub(m.awayClubId);
                                 const comp = getCompetition(m.competitionId);
-                                const lc = comp ? tComp(comp) : undefined;
                                 const stadium = getStadium(m.stadiumId);
-                                const campoName = stadium?.name || t('clubPortal.notDisclosed');
-                                const provName =
-                                  stadium?.country && stadium.country !== 'Moçambique'
-                                    ? `${stadium.province || stadium.city}, ${stadium.country}`
-                                    : stadium?.province || home?.province || stadium?.city || 'Moçambique';
                                 const editableRow = mode === 'admin' && canEdit && !comp?.archived;
+
+                                const matchDateObj = parseIsoDate(m.date);
+                                const dayWeekday = new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(matchDateObj).toUpperCase().replace('.', '');
+                                const dayNum = matchDateObj.getDate();
+                                const monthStr = new Intl.DateTimeFormat(locale, { month: 'short' }).format(matchDateObj).toUpperCase().replace('.', '');
+                                const dateBoxText = `${dayWeekday} ${dayNum} ${monthStr}`;
+                                const hashtag = `#${(home?.shortName || m.homeClubId).replace(/[^a-zA-Z0-9]/g, '')}${(away?.shortName || m.awayClubId).replace(/[^a-zA-Z0-9]/g, '')}`;
+                                const homeStadium = getStadium(home?.stadiumId);
+                                const venueName = homeStadium?.name || stadium?.name || t('clubPortal.notDisclosed');
+
                                 return (
                                   <div
                                     key={m.id}
                                     onClick={() => handleRowPrimaryClick(m)}
-                                    className={`px-3.5 sm:px-4 py-3 grid grid-cols-1 lg:grid-cols-[175px_1fr_92px_1fr_250px] items-center gap-2.5 hover:bg-[#F8FAFC] transition-colors ${
+                                    className={`bg-white border-b border-[#E2E8F0] last:border-b-0 hover:bg-[#F8FAFC] transition-colors grid grid-cols-1 md:grid-cols-[170px_100px_1fr_96px_1fr_190px] items-center text-xs ${
                                       onSelectMatch || editableRow ? 'cursor-pointer' : ''
                                     }`}
                                   >
-                                    {/* Date, time & competition label */}
-                                    <div className="text-[11px] text-[#475569] min-w-0">
-                                      <div className="flex items-center gap-1.5 font-bold text-[#1E293B] tabular-nums">
-                                        <span className="w-5 text-[10px] font-extrabold text-[#94A3B8]">
-                                          #{idx + 1}
-                                        </span>
-                                        <span>{fullDateFmt.format(parseIsoDate(m.date))}</span>
-                                        <span>·</span>
-                                        <span>{m.time}</span>
-                                      </div>
-                                      <p className="text-[10.5px] font-semibold text-[#0B6633] truncate mt-0.5 ps-6">
-                                        {lc?.name || m.competitionId}
-                                        {m.roundLabel ? ` · ${tDynamic(m.roundLabel)}` : ''}
-                                      </p>
+                                    {/* 1. Left Crimson Date Box */}
+                                    <div className="bg-[#C8102E] text-white px-3 py-2.5 flex flex-col justify-center items-center text-center font-display font-black leading-tight">
+                                      <span className="text-[11px] tracking-wider">{dateBoxText}</span>
+                                      <span className="text-sm font-extrabold mt-0.5 tabular-nums">{m.time}</span>
                                     </div>
-                                    {/* Home team: full name + initials badge + official crest */}
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        if (onSelectClub && home) {
-                                          e.stopPropagation();
-                                          onSelectClub(home.id);
-                                        }
-                                      }}
-                                      title={home?.name || m.homeClubId}
-                                      className={`flex items-center lg:justify-end gap-2 min-w-0 text-start lg:text-end ${
-                                        onSelectClub ? 'cursor-pointer hover:text-[#0B6633]' : ''
-                                      }`}
-                                    >
-                                      <div className="flex items-center lg:justify-end gap-1.5 min-w-0">
-                                        <span className="text-xs sm:text-sm font-bold text-[#0F172A] truncate">
-                                          {home?.name || m.homeClubId}
-                                        </span>
-                                        <span className="px-1.5 py-0.5 rounded bg-[#F1F5F9] border border-[#CBD5E1] text-[10px] font-black uppercase tracking-wider text-[#0F172A] shrink-0">
-                                          {home?.shortName || m.homeClubId.toUpperCase()}
-                                        </span>
-                                      </div>
+
+                                    {/* 2. Broadcaster Badge */}
+                                    <div className="px-2 py-2.5 flex items-center justify-center bg-[#F1F5F9] border-x border-[#E2E8F0]">
+                                      <span className="px-2 py-0.5 rounded bg-[#002B49] text-white text-[10px] font-black tracking-wider uppercase truncate">
+                                        {m.broadcast || 'Moçambola TV'}
+                                      </span>
+                                    </div>
+
+                                    {/* 3. Home Team */}
+                                    <div className="flex items-center justify-end gap-2.5 px-3 py-2.5 text-end min-w-0">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          if (onSelectClub && home) {
+                                            e.stopPropagation();
+                                            onSelectClub(home.id);
+                                          }
+                                        }}
+                                        className="text-xs sm:text-sm font-bold text-[#1E293B] hover:text-[#C8102E] truncate transition-colors cursor-pointer"
+                                        title={home?.name || m.homeClubId}
+                                      >
+                                        {home?.name || m.homeClubId}
+                                      </button>
                                       {home ? (
                                         <ClubCrest
                                           clubId={home.id}
@@ -1543,49 +1539,33 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
                                           primaryColor={home.primaryColor}
                                           secondaryColor={home.secondaryColor}
                                           shieldStyle={home.shieldStyle}
-                                          size={38}
+                                          size={36}
                                         />
                                       ) : (
-                                        <div className="w-[38px] h-[38px] rounded-full bg-[#E2E8F0] shrink-0" />
+                                        <div className="w-[36px] h-[36px] rounded-full bg-[#E2E8F0] shrink-0" />
                                       )}
-                                    </button>
-                                    {/* Score / Vs badge */}
-                                    <div className="flex flex-col items-center justify-center shrink-0">
+                                    </div>
+
+                                    {/* 4. Score / VS */}
+                                    <div className="flex flex-col items-center justify-center px-2 py-1.5 bg-[#FAFBFD] border-x border-[#E2E8F0]">
                                       <span
-                                        className={`px-3 py-1 rounded font-display font-extrabold text-sm tabular-nums ${
+                                        className={`px-2.5 py-1 rounded font-display font-black text-sm tabular-nums ${
                                           m.status === 'em_direto'
-                                            ? 'bg-[#E3245B] text-white'
+                                            ? 'bg-[#E3245B] text-white animate-pulse'
                                             : m.status === 'terminado'
                                             ? 'bg-[#111318] text-white'
-                                            : m.status === 'adiado'
-                                            ? 'bg-amber-100 text-amber-900 text-[11px]'
-                                            : 'bg-[#ECFDF5] border border-[#BBF7D0] text-[#0B6633]'
+                                            : 'bg-[#E2E8F0] text-[#1E293B]'
                                         }`}
                                       >
-                                        {m.status === 'agendado'
-                                          ? t('calBoard.vs')
-                                          : m.status === 'adiado'
-                                          ? tStatus('adiado')
-                                          : `${m.homeScore} - ${m.awayScore}`}
+                                        {m.status === 'agendado' ? 'VS' : `${m.homeScore} - ${m.awayScore}`}
                                       </span>
-                                      <span className="text-[10px] font-semibold text-[#64748B] mt-0.5">
-                                        {m.broadcast || tStatus(m.status)}
+                                      <span className="text-[9.5px] font-bold text-[#64748B] mt-0.5 truncate max-w-[85px]">
+                                        {stadium?.name || tStatus(m.status)}
                                       </span>
                                     </div>
-                                    {/* Away team: official crest + initials badge + full name */}
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        if (onSelectClub && away) {
-                                          e.stopPropagation();
-                                          onSelectClub(away.id);
-                                        }
-                                      }}
-                                      title={away?.name || m.awayClubId}
-                                      className={`flex items-center gap-2 min-w-0 text-start ${
-                                        onSelectClub ? 'cursor-pointer hover:text-[#0B6633]' : ''
-                                      }`}
-                                    >
+
+                                    {/* 5. Away Team */}
+                                    <div className="flex items-center gap-2.5 px-3 py-2.5 text-start min-w-0">
                                       {away ? (
                                         <ClubCrest
                                           clubId={away.id}
@@ -1594,60 +1574,34 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
                                           primaryColor={away.primaryColor}
                                           secondaryColor={away.secondaryColor}
                                           shieldStyle={away.shieldStyle}
-                                          size={38}
+                                          size={36}
                                         />
                                       ) : (
-                                        <div className="w-[38px] h-[38px] rounded-full bg-[#E2E8F0] shrink-0" />
+                                        <div className="w-[36px] h-[36px] rounded-full bg-[#E2E8F0] shrink-0" />
                                       )}
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <span className="px-1.5 py-0.5 rounded bg-[#F1F5F9] border border-[#CBD5E1] text-[10px] font-black uppercase tracking-wider text-[#0F172A] shrink-0">
-                                          {away?.shortName || m.awayClubId.toUpperCase()}
-                                        </span>
-                                        <span className="text-xs sm:text-sm font-bold text-[#0F172A] truncate">
-                                          {away?.name || m.awayClubId}
-                                        </span>
-                                      </div>
-                                    </button>
-                                    {/* Campo & Província + Admin actions */}
-                                    <div className="flex items-center justify-between lg:justify-end gap-2 min-w-0 border-t lg:border-t-0 pt-2 lg:pt-0 border-[#F1F5F9]">
-                                      <div className="flex items-start gap-1.5 min-w-0 text-start lg:text-end">
-                                        <MapPin className="w-3.5 h-3.5 text-[#0B6633] shrink-0 mt-0.5 lg:order-2" />
-                                        <div className="min-w-0 leading-tight lg:order-1">
-                                          <p className="text-[11.5px] font-bold text-[#0F172A] truncate">
-                                            {t('calBoard.venueField')}: {campoName}
-                                          </p>
-                                          <p className="text-[11px] font-semibold text-[#64748B] truncate">
-                                            {t('calBoard.provinceField')}: {provName}
-                                          </p>
-                                        </div>
-                                      </div>
-                                      {editableRow && (
-                                        <div
-                                          className="flex items-center gap-1 shrink-0 ps-1"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          {onSaveMatch && (
-                                            <button
-                                              type="button"
-                                              onClick={() => setEditingMatch({ ...m })}
-                                              title={t('calBoard.editMatch')}
-                                              className="p-1 text-[#475569] hover:text-[#1E293B] cursor-pointer"
-                                            >
-                                              <Pencil className="w-3.5 h-3.5" strokeWidth={1.8} />
-                                            </button>
-                                          )}
-                                          {onDeleteMatch && (
-                                            <button
-                                              type="button"
-                                              onClick={() => setConfirmDeleteId(m.id)}
-                                              title={t('calBoard.deleteMatch')}
-                                              className="p-1 text-[#475569] hover:text-[#DC2626] cursor-pointer"
-                                            >
-                                              <MinusCircle className="w-3.5 h-3.5" strokeWidth={1.8} />
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          if (onSelectClub && away) {
+                                            e.stopPropagation();
+                                            onSelectClub(away.id);
+                                          }
+                                        }}
+                                        className="text-xs sm:text-sm font-bold text-[#1E293B] hover:text-[#C8102E] truncate transition-colors cursor-pointer"
+                                        title={away?.name || m.awayClubId}
+                                      >
+                                        {away?.name || m.awayClubId}
+                                      </button>
+                                    </div>
+
+                                    {/* 6. Right Crimson Stadium / Venue Box */}
+                                    <div className="bg-[#C8102E] text-white px-3 py-2 flex flex-col items-center justify-center text-center font-display font-black leading-tight truncate">
+                                      <span className="text-[11px] truncate w-full" title={venueName}>
+                                        {venueName}
+                                      </span>
+                                      <span className="text-[9.5px] font-semibold text-white/80 truncate mt-0.5">
+                                        {hashtag}
+                                      </span>
                                     </div>
                                   </div>
                                 );
@@ -2168,13 +2122,24 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
       {editingMatch && onSaveMatch && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setEditingMatch(null)}
+          onClick={() => {
+            setEditError(null);
+            setEditingMatch(null);
+          }}
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
-              onSaveMatch(editingMatch);
+              const res = onSaveMatch(editingMatch);
+              if (res && typeof res === 'object' && res.ok === false) {
+                setEditError(
+                  res.error ||
+                    'Erro: As equipas seleccionadas não pertencem à mesma divisão e competição nesta época desportiva.'
+                );
+                return;
+              }
+              setEditError(null);
               setEditingMatch(null);
             }}
             className="bg-white rounded-md border border-[#CBD5E1] w-full max-w-lg overflow-hidden text-xs shadow-xl"
@@ -2185,13 +2150,21 @@ export const MatchCalendarBoard: React.FC<MatchCalendarBoardProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setEditingMatch(null)}
+                onClick={() => {
+                  setEditError(null);
+                  setEditingMatch(null);
+                }}
                 className="p-1 hover:bg-white/10 rounded cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-4 space-y-3">
+              {editError && (
+                <div className="px-3 py-2 rounded bg-red-50 border border-red-300 text-red-900 font-semibold">
+                  {editError}
+                </div>
+              )}
               <div className="flex items-center justify-between bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2.5 font-bold text-[#1E293B]">
                 <span>{getClub(editingMatch.homeClubId)?.name || editingMatch.homeClubId}</span>
                 <span className="text-[#1CA64C]">{t('calBoard.vs')}</span>

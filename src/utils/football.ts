@@ -295,6 +295,12 @@ export const ALL_ADMIN_MODULES: { id: AdminModuleId; label: string; group: strin
 export const PLATFORM_OWNER_MODULES: AdminModuleId[] = [
   'dashboard',
   'users',
+  'clubs',
+  'competitions',
+  'calendar',
+  'matches',
+  'standings',
+  'reports',
   'fifa_connect',
   'platform_config',
   'platform_institutions',
@@ -714,12 +720,14 @@ export function computeStandings(
 
   // Only completed matches count (terminado, including 3-0 administrative losses).
   // Matches that are 'cancelado', 'adiado', 'agendado', or 'em_direto' do not count.
+  // Strictly enforce division/competition membership so stray cross-division matches never affect standings.
   const relevant = matches
     .filter(
       (m) =>
         m.competitionId === competition.id &&
         m.status === 'terminado' &&
-        (onlyClubIds ? targetSet.has(m.homeClubId) && targetSet.has(m.awayClubId) : true)
+        targetSet.has(m.homeClubId) &&
+        targetSet.has(m.awayClubId)
     )
     .sort((a, b) => a.round - b.round || a.date.localeCompare(b.date));
 
@@ -1029,15 +1037,24 @@ export function evaluatePromotionCandidates(params: {
 
 /**
  * Generates a balanced round-robin schedule using the circle (Berger) algorithm.
+ * Strictly deduplicates club IDs, restricts fixtures to valid enrolled clubs,
+ * and generates per-group schedules when groups are configured so divisions/groups never mix.
  */
-export function generateRoundRobinSchedule(
+function buildSingleGroupRoundRobin(
   competition: Competition,
-  clubs: Club[],
+  groupClubIds: string[],
+  clubMap: Map<string, Club>,
   startDateStr: string,
-  refereeIds: string[]
+  refereeIds: string[],
+  groupName?: string
 ): Match[] {
-  const clubMap = new Map(clubs.map((c) => [c.id, c]));
-  const teams = [...competition.clubIds];
+  const seen = new Set<string>();
+  const teams: string[] = [];
+  for (const cid of groupClubIds) {
+    if (!cid || seen.has(cid) || !clubMap.has(cid)) continue;
+    seen.add(cid);
+    teams.push(cid);
+  }
   if (teams.length < 2) return [];
   if (teams.length % 2 !== 0) teams.push('BYE');
 
@@ -1066,7 +1083,7 @@ export function generateRoundRobinSchedule(
   }
 
   const allRounds =
-    competition.format === 'liga_duas_voltas'
+    competition.format === 'liga_duas_voltas' || competition.format === 'grupos_eliminatoria'
       ? [
           ...firstLegRounds,
           ...firstLegRounds.map((pairs) => pairs.map((p) => ({ home: p.away, away: p.home }))),
@@ -1077,6 +1094,10 @@ export function generateRoundRobinSchedule(
   const times = ['14:30', '15:00', '15:30', '16:00', '17:00'];
   const broadcasts = ['TVM', 'STV', 'Miramar', undefined];
   const generated: Match[] = [];
+  const stamp = Date.now();
+  const grpSlug = groupName
+    ? `-${groupName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`
+    : '';
 
   allRounds.forEach((pairs, rIdx) => {
     const roundDate = new Date(baseDate);
@@ -1087,9 +1108,11 @@ export function generateRoundRobinSchedule(
       const iso = matchDate.toISOString().slice(0, 10);
       const homeClub = clubMap.get(p.home);
       generated.push({
-        id: `gen-${competition.id}-r${rIdx + 1}-${pIdx + 1}-${Date.now()}`,
+        id: `gen-${competition.id}${grpSlug}-r${rIdx + 1}-${pIdx + 1}-${stamp}`,
         competitionId: competition.id,
         round: rIdx + 1,
+        roundLabel: groupName ? `${groupName} · Jornada ${rIdx + 1}` : undefined,
+        groupName,
         date: iso,
         time: times[pIdx % times.length],
         stadiumId: homeClub?.stadiumId || 'std-zimpeto',
@@ -1107,6 +1130,47 @@ export function generateRoundRobinSchedule(
   });
 
   return generated;
+}
+
+export function generateRoundRobinSchedule(
+  competition: Competition,
+  clubs: Club[],
+  startDateStr: string,
+  refereeIds: string[]
+): Match[] {
+  const clubMap = new Map(clubs.map((c) => [c.id, c]));
+  const enrolledSet = new Set(competition.clubIds);
+
+  if (competition.groups && competition.groups.length > 0) {
+    const groupedMatches: Match[] = [];
+    const seenAcrossGroups = new Set<string>();
+    for (const grp of competition.groups) {
+      const validGroupIds = grp.clubIds.filter((cid) => {
+        if (!enrolledSet.has(cid) || seenAcrossGroups.has(cid)) return false;
+        seenAcrossGroups.add(cid);
+        return true;
+      });
+      groupedMatches.push(
+        ...buildSingleGroupRoundRobin(
+          competition,
+          validGroupIds,
+          clubMap,
+          startDateStr,
+          refereeIds,
+          grp.name
+        )
+      );
+    }
+    return groupedMatches;
+  }
+
+  return buildSingleGroupRoundRobin(
+    competition,
+    competition.clubIds,
+    clubMap,
+    startDateStr,
+    refereeIds
+  );
 }
 
 export function formatDatePt(isoDate: string): string {

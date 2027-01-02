@@ -258,6 +258,8 @@ export const RoleWorkspaceBanner: React.FC<{ onGo: (m: AdminModuleId) => void; o
         <div className="flex items-start gap-3.5 min-w-0">
           {userClub && (role === 'Administrador do Clube' || role === 'Editor do Clube') ? (
             <ClubCrest
+              clubId={userClub.id}
+              logoUrl={userClub.logoUrl}
               shortName={userClub.shortName}
               primaryColor={userClub.primaryColor}
               secondaryColor={userClub.secondaryColor}

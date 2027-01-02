@@ -7,6 +7,7 @@ import {
   CardAuditEntry,
   Club,
   ClubMovementRecord,
+  ClubSaveOptions,
   ClubSeasonHistoryEntry,
   ClubStaffMember,
   Coach,
@@ -31,6 +32,8 @@ import {
   MocambolaState,
   NewsArticle,
   NewsComment,
+  OfficialClubBackupSnapshot,
+  OfficialClubHistoryEntry,
   OrganizingEntity,
   Player,
   PollItem,
@@ -46,6 +49,14 @@ import {
   UserInteractionItem,
   UserRole,
 } from '../types';
+import { auth } from '../firebase';
+import {
+  createManualClubBackupInFirestore,
+  fetchAllOfficialClubsFromFirestore,
+  isSafeMediaUrl,
+  persistOfficialClubToFirestore,
+  summarizeLogoRef,
+} from '../services/officialClubsFirestore';
 import {
   generateInviteToken,
   hashPassword,
@@ -79,9 +90,15 @@ import {
   sortPouleStandings,
 } from '../utils/accessPathway';
 import {
+  auditAndRepairDivisionIntegrity,
+  buildEnrollmentId,
+  buildEnrollmentsFromCompetitions,
+  DIVISION_MISMATCH_ERROR,
   getProvincialEntityIdForProvince,
+  resolveDivisionId,
   sameSeason,
   validateCompetitionRoster,
+  validateMatchDivisionEligibility,
 } from '../utils/competitionEngine';
 import {
   getCompetitionDisciplineRules,
@@ -274,9 +291,15 @@ interface MocambolaContextValue {
     activateNow: boolean
   ) => { ok: boolean; error?: string; warnings?: string[] };
 
-  // Clubs
-  saveClub: (club: Omit<Club, 'id'> & { id?: string }) => void;
-  deleteClub: (id: string) => void;
+  // Clubs (protected official data with RBAC, version history & backups)
+  saveClub: (
+    club: Omit<Club, 'id'> & { id?: string },
+    options?: ClubSaveOptions
+  ) => { ok: boolean; error?: string; blockedFields?: string[]; version?: number };
+  deleteClub: (id: string) => { ok: boolean; error?: string };
+  restoreClubFromBackup: (backupId: string) => { ok: boolean; error?: string };
+  createClubBackupSnapshot: (clubId: string, reason?: string) => { ok: boolean; error?: string };
+  exportOfficialClubsBackup: () => void;
 
   // Players
   savePlayer: (player: Omit<Player, 'id'> & { id?: string }) => void;
@@ -309,8 +332,11 @@ interface MocambolaContextValue {
   }) => { added: number; updated: number; skipped: number };
 
   // Matches
-  saveMatch: (match: Omit<Match, 'id'> & { id?: string }) => void;
-  addMatchesBatch: (matches: Match[], replaceCompetitionId?: string) => void;
+  saveMatch: (match: Omit<Match, 'id'> & { id?: string }) => { ok: boolean; error?: string };
+  addMatchesBatch: (
+    matches: Match[],
+    replaceCompetitionId?: string
+  ) => { ok: boolean; added: number; blocked: number; error?: string };
   deleteMatch: (id: string) => void;
   addMatchEvent: (matchId: string, event: Omit<MatchEvent, 'id'>) => void;
   updateMatchEvent: (matchId: string, event: MatchEvent) => void;
@@ -575,22 +601,41 @@ function loadInitialState(): MocambolaState {
         // Merge African & multi-league entities, clubs, schools, competitions
         parsed.entities = dedupeById([...(parsed.entities || []), ...seed.entities]);
         parsed.schools = dedupeById([...(parsed.schools || []), ...(seed.schools || [])]);
-        if (shouldRefreshRealRosters) {
-          // Prefer updated real seed clubs/names/official photos while keeping custom user-created clubs and custom logos/photos where seed has none
-          const storedClubMap = new Map((parsed.clubs || []).map((c) => [c.id, c]));
-          const refreshedSeedClubs = seed.clubs.map((sc) => {
-            const existing = storedClubMap.get(sc.id);
-            return {
-              ...sc,
-              logoUrl: sc.logoUrl || existing?.logoUrl,
-              teamPhotoUrl: sc.teamPhotoUrl || existing?.teamPhotoUrl,
-              teamPhotoCaption: sc.teamPhotoCaption || existing?.teamPhotoCaption,
-            };
-          });
-          parsed.clubs = dedupeById([...refreshedSeedClubs, ...parsed.clubs]);
-        } else {
-          parsed.clubs = dedupeById([...parsed.clubs, ...seed.clubs]);
-        }
+        // PROTECTION RULE: Never overwrite existing stored clubs, official logos, or institutional data with seed data.
+        // Only fill genuinely empty/missing fields and append brand-new seed clubs whose id does not yet exist.
+        const storedClubMap = new Map((parsed.clubs || []).map((c) => [c.id, c]));
+        const missingSeedClubs = seed.clubs.filter((sc) => !storedClubMap.has(sc.id));
+        const seedClubMap = new Map(seed.clubs.map((sc) => [sc.id, sc]));
+        const preservedClubs = (parsed.clubs || []).map((existing) => {
+          const sc = seedClubMap.get(existing.id);
+          if (!sc) return existing;
+          return {
+            ...sc,
+            ...existing,
+            // Preserve user/admin-saved official fields unconditionally when present
+            name: existing.name || sc.name,
+            shortName: existing.shortName || sc.shortName,
+            city: existing.city || sc.city,
+            province: existing.province || sc.province,
+            district: existing.district ?? sc.district,
+            stadiumId: existing.stadiumId || sc.stadiumId,
+            founded: existing.founded || sc.founded,
+            president: existing.president || sc.president,
+            email: existing.email || sc.email,
+            logoUrl: existing.logoUrl !== undefined ? existing.logoUrl : sc.logoUrl,
+            teamPhotoUrl: existing.teamPhotoUrl !== undefined ? existing.teamPhotoUrl : sc.teamPhotoUrl,
+            teamPhotoCaption:
+              existing.teamPhotoCaption !== undefined ? existing.teamPhotoCaption : sc.teamPhotoCaption,
+            primaryColor: existing.primaryColor || sc.primaryColor,
+            secondaryColor: existing.secondaryColor || sc.secondaryColor,
+            shieldStyle: existing.shieldStyle || sc.shieldStyle,
+            nickname: existing.nickname ?? sc.nickname,
+            motto: existing.motto ?? sc.motto,
+            website: existing.website ?? sc.website,
+            historySummary: existing.historySummary ?? sc.historySummary,
+          };
+        });
+        parsed.clubs = dedupeById([...preservedClubs, ...missingSeedClubs]);
         parsed.stadiums = dedupeById([
           ...(parsed.stadiums || []),
           ...(seed.stadiums || []),
@@ -930,7 +975,15 @@ function loadInitialState(): MocambolaState {
                 ...seedAccess,
               ])
             : seedAccess;
-        const forcedClubLogos: Record<string, { logoUrl: string; founded?: number; primaryColor?: string; secondaryColor?: string }> = {
+        parsed.officialClubHistory = Array.isArray(parsed.officialClubHistory)
+          ? parsed.officialClubHistory
+          : [];
+        parsed.officialClubBackups = Array.isArray(parsed.officialClubBackups)
+          ? parsed.officialClubBackups
+          : [];
+
+        // Default emblems are ONLY applied when a club has NO saved logoUrl yet — never overwrite existing official logos!
+        const defaultEmblemFallbacks: Record<string, { logoUrl: string; founded?: number; primaryColor?: string; secondaryColor?: string }> = {
           cfl: {
             founded: 1924,
             logoUrl: '/assets/aistudio/Emblema_Ferrovi_rio_de_Lichinga_1924_1715faf8.png',
@@ -969,8 +1022,15 @@ function loadInitialState(): MocambolaState {
           },
         };
         parsed.clubs = (parsed.clubs || []).map((c) => {
-          const override = forcedClubLogos[c.id];
-          return override ? { ...c, ...override } : c;
+          const fallback = defaultEmblemFallbacks[c.id];
+          if (!fallback || c.officialProtected) return c;
+          return {
+            ...c,
+            logoUrl: c.logoUrl || fallback.logoUrl,
+            founded: c.founded || fallback.founded || c.founded,
+            primaryColor: c.primaryColor || fallback.primaryColor || c.primaryColor,
+            secondaryColor: c.secondaryColor || fallback.secondaryColor || c.secondaryColor,
+          };
         });
 
         // Strict internal-only policy: remove any foreign / continental entities, clubs, competitions, matches, players, coaches, stadiums, news & notifications
@@ -1003,54 +1063,98 @@ function loadInitialState(): MocambolaState {
         ]);
         const seedStadiumIds = new Set((seed.stadiums || []).map((s) => s.id));
 
-        parsed.entities = (parsed.entities || []).filter((e) => e.id !== 'ent-caf');
-        parsed.clubs = (parsed.clubs || []).filter((c) => !isForeignClub(c));
-        parsed.competitions = (parsed.competitions || []).filter((c) => !isForeignComp(c));
+        // Permanent removal of Distrital & Escolar categories, clubs, schools, entities, competitions, matches, players, and coaches
+        const isDistritalOrEscolarClub = (c: { id: string; leagueScope?: string; isSchoolTeam?: boolean; entityId?: string }) =>
+          c.leagueScope === 'distrital' ||
+          c.leagueScope === 'escolar' ||
+          c.isSchoolTeam ||
+          c.id.startsWith('dist-') ||
+          c.id.startsWith('sch-team-') ||
+          c.entityId === 'ent-escolar' ||
+          c.entityId?.startsWith('ent-adf-');
+
+        const isDistritalOrEscolarComp = (comp: { id: string; category?: string; leagueScope?: string; entityId?: string }) =>
+          comp.category === 'distrital' ||
+          comp.category === 'escolar' ||
+          comp.leagueScope === 'distrital' ||
+          comp.leagueScope === 'escolar' ||
+          comp.id.startsWith('comp-dist-') ||
+          comp.id.startsWith('comp-escolar-') ||
+          comp.entityId === 'ent-escolar' ||
+          comp.entityId?.startsWith('ent-adf-');
+
+        const isDistritalOrEscolarEntity = (e: { id: string; level?: string }) =>
+          e.level === 'distrital' ||
+          e.level === 'escolar' ||
+          e.id === 'ent-escolar' ||
+          e.id.startsWith('ent-adf-');
+
+        const excludedClubIds = new Set(
+          (parsed.clubs || []).filter(isDistritalOrEscolarClub).map((c) => c.id)
+        );
+        const excludedCompIds = new Set(
+          (parsed.competitions || []).filter(isDistritalOrEscolarComp).map((c) => c.id)
+        );
+
+        parsed.entities = (parsed.entities || []).filter((e) => !isDistritalOrEscolarEntity(e));
+        parsed.schools = [];
+        parsed.clubs = (parsed.clubs || []).filter((c) => !isDistritalOrEscolarClub(c));
+        parsed.competitions = (parsed.competitions || []).filter((c) => !isDistritalOrEscolarComp(c));
         parsed.matches = (parsed.matches || []).filter(
           (m) =>
-            !m.id.startsWith('m-caf-') &&
-            m.competitionId !== 'comp-caf-2026' &&
-            !m.homeClubId.startsWith('caf-') &&
-            !m.awayClubId.startsWith('caf-') &&
-            !foreignClubIds.has(m.homeClubId) &&
-            !foreignClubIds.has(m.awayClubId)
-        );
-        parsed.stadiums = (parsed.stadiums || []).filter(
-          (st) => seedStadiumIds.has(st.id) || mozProvinces.has(st.province)
+            !excludedCompIds.has(m.competitionId) &&
+            !m.id.startsWith('m-dist-') &&
+            !m.id.startsWith('m-esc-') &&
+            !excludedClubIds.has(m.homeClubId) &&
+            !excludedClubIds.has(m.awayClubId)
         );
         parsed.players = (parsed.players || []).filter(
-          (p) => !p.clubId.startsWith('caf-') && !foreignClubIds.has(p.clubId)
+          (p) => p.leagueScope !== 'distrital' && p.leagueScope !== 'escolar' && !excludedClubIds.has(p.clubId)
         );
         parsed.coaches = (parsed.coaches || []).filter(
-          (co) => !co.clubId.startsWith('caf-') && !foreignClubIds.has(co.clubId)
+          (co) => co.leagueScope !== 'distrital' && co.leagueScope !== 'escolar' && !excludedClubIds.has(co.clubId)
         );
         parsed.news = (parsed.news || []).filter(
           (n) =>
-            n.competitionId !== 'comp-caf-2026' &&
-            !(n.clubId && (n.clubId.startsWith('caf-') || foreignClubIds.has(n.clubId))) &&
-            !n.id.startsWith('news-caf-') &&
-            !n.id.startsWith('af-news-')
+            !excludedCompIds.has(n.competitionId || '') &&
+            !(n.clubId && excludedClubIds.has(n.clubId)) &&
+            !n.id.startsWith('news-dist-') &&
+            !n.id.startsWith('news-esc-')
+        );
+        parsed.media = (parsed.media || []).filter(
+          (med) =>
+            !excludedCompIds.has(med.competitionId || '') &&
+            !(med.clubId && excludedClubIds.has(med.clubId)) &&
+            !med.id.startsWith('med-dist-') &&
+            !med.id.startsWith('med-esc-')
         );
         parsed.notifications = (parsed.notifications || []).filter(
           (no) =>
-            no.id !== 'notif-seed-1' &&
-            no.competitionId !== 'comp-caf-2026' &&
-            !(no.matchId && no.matchId.startsWith('m-caf-')) &&
-            !(no.clubIds || []).some((cid) => cid.startsWith('caf-') || foreignClubIds.has(cid))
+            !excludedCompIds.has(no.competitionId || '') &&
+            !(no.clubIds || []).some((cid) => excludedClubIds.has(cid))
         );
+        parsed.users = (parsed.users || []).filter(
+          (u) => !u.email?.includes('escolar@') && !u.email?.includes('distrital@')
+        );
+
+        // Mandatory integrity audit: separate 1.ª Divisão and 2.ª Divisão, strip overlaps,
+        // clean invalid unplayed cross-division matches (preserving finished historical results),
+        // and synchronize season-scoped clubEnrollments.
+        const repairedResult = auditAndRepairDivisionIntegrity(parsed);
+        const repairedState = repairedResult.state;
 
         // Automatic Jan 1 rollover: if calendar year has passed activeSeasonYear, archive past season & prepare new standby season
         const nowYear = new Date().getFullYear();
-        if (nowYear > parsed.activeSeasonYear) {
-          const rolled = performJanFirstSeasonRollover(parsed, nowYear);
+        if (nowYear > (repairedState.activeSeasonYear ?? nowYear)) {
+          const rolled = performJanFirstSeasonRollover(repairedState, nowYear);
           return {
-            ...rolled,
+            ...auditAndRepairDivisionIntegrity(rolled).state,
             notifications: [],
             lastNotificationPurgeDate: todayKey,
           };
         }
 
-        return parsed;
+        return repairedState;
       }
     }
   } catch {
@@ -1173,6 +1277,104 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => {
       window.removeEventListener('storage', onStorage);
       channel?.close();
+    };
+  }, []);
+
+  // Hydrate official protected club logos & institutional data from Firestore on boot
+  // so authorized updates survive code updates, deployments, and browser cache resets.
+  useEffect(() => {
+    let cancelled = false;
+    fetchAllOfficialClubsFromFirestore()
+      .then((cloudClubs) => {
+        if (cancelled || !cloudClubs.length) return;
+        setState((prev) => {
+          const cloudMap = new Map(cloudClubs.map((c) => [c.id, c]));
+          let changed = false;
+          const merged = prev.clubs.map((local) => {
+            const remote = cloudMap.get(local.id);
+            if (!remote) return local;
+            cloudMap.delete(local.id);
+            const localVer = local.officialVersion || 0;
+            const remoteVer = remote.version || 0;
+            if (remoteVer < localVer && local.officialProtected) return local;
+            changed = true;
+            return {
+              ...local,
+              internalId: remote.internalId || local.internalId,
+              name: remote.name || local.name,
+              shortName: remote.shortName || local.shortName,
+              city: remote.city || local.city,
+              province: remote.province || local.province,
+              district: remote.district ?? local.district,
+              stadiumId: remote.stadiumId || local.stadiumId,
+              founded: remote.founded || local.founded,
+              president: remote.president || local.president,
+              logoUrl: remote.logoUrl !== undefined ? remote.logoUrl : local.logoUrl,
+              teamPhotoUrl: remote.teamPhotoUrl !== undefined ? remote.teamPhotoUrl : local.teamPhotoUrl,
+              teamPhotoCaption: remote.teamPhotoCaption ?? local.teamPhotoCaption,
+              primaryColor: remote.primaryColor || local.primaryColor,
+              secondaryColor: remote.secondaryColor || local.secondaryColor,
+              shieldStyle: remote.shieldStyle || local.shieldStyle,
+              nickname: remote.nickname ?? local.nickname,
+              motto: remote.motto ?? local.motto,
+              website: remote.website ?? local.website,
+              historySummary: remote.historySummary ?? local.historySummary,
+              officialProtected: true,
+              officialVersion: remoteVer,
+              officialUpdatedAt: remote.officialUpdatedAt || local.officialUpdatedAt,
+              officialUpdatedBy: remote.officialUpdatedBy || local.officialUpdatedBy,
+              officialUpdatedByRole: remote.officialUpdatedByRole || local.officialUpdatedByRole,
+              officialSyncedToCloud: true,
+            };
+          });
+          // Append any official club present in Firestore but missing locally
+          const appended: Club[] = [];
+          cloudMap.forEach((remote) => {
+            if (remote.name && remote.shortName && remote.province) {
+              changed = true;
+              appended.push({
+                id: remote.id,
+                internalId: remote.internalId,
+                name: remote.name,
+                shortName: remote.shortName,
+                city: remote.city || remote.province,
+                province: remote.province,
+                district: remote.district,
+                country: 'Moçambique',
+                founded: remote.founded || 2000,
+                primaryColor: remote.primaryColor || '#047857',
+                secondaryColor: remote.secondaryColor || '#FFFFFF',
+                shieldStyle: remote.shieldStyle || 'classic',
+                stadiumId: remote.stadiumId || 'std-zimpeto',
+                president: remote.president || '',
+                email: '',
+                entityId: 'ent-lmf',
+                titles: 0,
+                logoUrl: remote.logoUrl,
+                teamPhotoUrl: remote.teamPhotoUrl,
+                teamPhotoCaption: remote.teamPhotoCaption,
+                nickname: remote.nickname,
+                motto: remote.motto,
+                website: remote.website,
+                historySummary: remote.historySummary,
+                officialProtected: true,
+                officialVersion: remote.version,
+                officialUpdatedAt: remote.officialUpdatedAt,
+                officialUpdatedBy: remote.officialUpdatedBy,
+                officialUpdatedByRole: remote.officialUpdatedByRole,
+                officialSyncedToCloud: true,
+              });
+            }
+          });
+          if (!changed) return prev;
+          return { ...prev, clubs: [...merged, ...appended] };
+        });
+      })
+      .catch(() => {
+        // Offline boot falls back cleanly to local preserved cache
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -2291,6 +2493,9 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             id: comp.id || '__new__',
             name: comp.name,
             category: comp.category,
+            divisionTier: comp.divisionTier,
+            sport: comp.sport,
+            gender: comp.gender,
             season: comp.season,
             province: comp.province,
             district: comp.district,
@@ -2328,6 +2533,7 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           return {
             ...s,
             competitions: nextComps,
+            clubEnrollments: buildEnrollmentsFromCompetitions(nextComps, s.clubEnrollments),
             notifications: appendNotification(s.notifications, notif),
           };
         });
@@ -2700,10 +2906,83 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             priority: 'alta',
           });
 
+          // Synchronize season-scoped enrollments: mark closing-season status & remove from previous division ONLY in nextSeason
+          let nextEnrollments = [...(s.clubEnrollments || [])];
+          for (const prop of actionable) {
+            const fromComp = s.competitions.find((c) => c.id === prop.fromCompetitionId);
+            const fromDiv = fromComp ? resolveDivisionId(fromComp) : 'i_divisao';
+            const nextStatus = prop.type === 'promocao' ? 'promovido' : 'despromovido';
+
+            // Update closing-season enrollment status (preserving history intact)
+            nextEnrollments = nextEnrollments.map((enr) =>
+              enr.clubId === prop.clubId &&
+              enr.competitionId === prop.fromCompetitionId &&
+              sameSeason(enr.season, prop.season)
+                ? {
+                    ...enr,
+                    status: nextStatus,
+                    validatedBy: activeUser.name,
+                    validatedAt: nowIso,
+                    note: prop.note,
+                  }
+                : enr
+            );
+
+            // If a next-season competition already exists for the PREVIOUS division, remove the club from it for the new season
+            if (fromComp) {
+              const prevDivNextSeasonComp = nextComps.find(
+                (c) =>
+                  c.id !== fromComp.id &&
+                  sameSeason(c.season, nextSeason) &&
+                  resolveDivisionId(c) === fromDiv &&
+                  !c.archived &&
+                  c.clubIds.includes(prop.clubId)
+              );
+              if (prevDivNextSeasonComp) {
+                nextComps = nextComps.map((c) =>
+                  c.id === prevDivNextSeasonComp.id
+                    ? {
+                        ...c,
+                        clubIds: c.clubIds.filter((id) => id !== prop.clubId),
+                        groups: c.groups?.map((g) => ({
+                          ...g,
+                          clubIds: g.clubIds.filter((id) => id !== prop.clubId),
+                        })),
+                      }
+                    : c
+                );
+              }
+            }
+
+            // Record validated next-season enrollment for the destination competition
+            const targetComp = nextComps.find((c) => c.id === prop.toCompetitionId);
+            if (targetComp) {
+              const toDiv = resolveDivisionId(targetComp);
+              const enrId = buildEnrollmentId(prop.clubId, targetComp.id, toDiv, nextSeason);
+              if (!nextEnrollments.some((e) => e.id === enrId)) {
+                nextEnrollments.push({
+                  id: enrId,
+                  clubId: prop.clubId,
+                  competitionId: targetComp.id,
+                  divisionId: toDiv,
+                  season: nextSeason,
+                  status: 'ativo',
+                  previousDivisionId: fromDiv,
+                  previousCompetitionId: prop.fromCompetitionId,
+                  validatedBy: activeUser.name,
+                  validatedAt: nowIso,
+                  note: prop.note,
+                });
+              }
+            }
+          }
+          nextEnrollments = buildEnrollmentsFromCompetitions(nextComps, nextEnrollments);
+
           return {
             ...s,
             competitions: nextComps,
             clubs: nextClubs,
+            clubEnrollments: nextEnrollments,
             movementLog: [...newMovements, ...(s.movementLog || [])],
             notifications: appendNotification(s.notifications, notif),
             auditLogs: appendAuditLog(s.auditLogs, {
@@ -2768,39 +3047,532 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             clubIds,
             priority: activateNow ? 'alta' : 'normal',
           });
+          const nextComps = s.competitions.map((c) => (c.id === competitionId ? updatedComp : c));
           return {
             ...s,
-            competitions: s.competitions.map((c) => (c.id === competitionId ? updatedComp : c)),
+            competitions: nextComps,
+            clubEnrollments: buildEnrollmentsFromCompetitions(nextComps, s.clubEnrollments),
             notifications: appendNotification(s.notifications, notif),
           };
         });
         return { ok: true, warnings: check.warnings };
       },
 
-      saveClub: (club) =>
+      saveClub: (club, options) => {
+        const PROTECTED_FIELDS: Array<keyof Club> = [
+          'name',
+          'shortName',
+          'logoUrl',
+          'teamPhotoUrl',
+          'teamPhotoCaption',
+          'province',
+          'district',
+          'city',
+          'stadiumId',
+          'founded',
+          'president',
+          'email',
+          'nickname',
+          'motto',
+          'website',
+          'historySummary',
+          'primaryColor',
+          'secondaryColor',
+          'shieldStyle',
+        ];
+        const source = options?.source || 'manual_authorized';
+        const reason = options?.reason?.trim();
+        const nowIso = new Date().toISOString();
+
+        if (!isSafeMediaUrl(club.logoUrl) || !isSafeMediaUrl(club.teamPhotoUrl)) {
+          return {
+            ok: false,
+            error: 'URL de imagem inválido ou inseguro. Utilize HTTPS, caminho local /assets ou ficheiro de imagem carregado.',
+          };
+        }
+
+        const existing = club.id ? state.clubs.find((x) => x.id === club.id) : undefined;
+
+        // 1. Block automatic/sync overwrites of any protected official club field
+        if (source === 'sync_automatic' && existing) {
+          const blockedFields = PROTECTED_FIELDS.filter((field) => {
+            const incomingVal = club[field];
+            if (incomingVal === undefined) return false;
+            return String(incomingVal ?? '') !== String(existing[field] ?? '');
+          });
+          const nextInternalId = existing.internalId?.trim() || club.internalId?.trim() || `MOC-CLB-${String(state.clubs.length + 1).padStart(4, '0')}`;
+          const nextFifaId = existing.fifaClubId?.trim() || club.fifaClubId?.trim() || undefined;
+          setState((s) => {
+            const histEntry: OfficialClubHistoryEntry | null =
+              blockedFields.length > 0
+                ? {
+                    id: uid('och'),
+                    clubId: existing.id,
+                    clubName: existing.name,
+                    version: existing.officialVersion || 1,
+                    operationType: 'bloqueio_sobrescrita',
+                    changedFields: blockedFields as string[],
+                    summary: `Sobrescrita automática bloqueada em: ${blockedFields.join(', ')}. Dados oficiais preservados.`,
+                    reason: reason || 'Sincronização automática',
+                    actorName: activeUser.name,
+                    actorRole: activeUser.role,
+                    at: nowIso,
+                    syncedToCloud: false,
+                  }
+                : null;
+            return {
+              ...s,
+              clubs: s.clubs.map((c) =>
+                c.id === existing.id
+                  ? { ...c, internalId: nextInternalId, fifaClubId: nextFifaId }
+                  : c
+              ),
+              officialClubHistory: histEntry
+                ? [histEntry, ...(s.officialClubHistory || [])].slice(0, 120)
+                : s.officialClubHistory || [],
+            };
+          });
+          return {
+            ok: true,
+            blockedFields: blockedFields as string[],
+            version: existing.officialVersion || 1,
+          };
+        }
+
+        // 2. Enforce RBAC for authorized manual updates and registrations
+        const isGlobalOrOrg =
+          activeUser.role === 'Administrador Global' ||
+          activeUser.role === 'Administrador da Entidade Organizadora';
+        const isOwnClubAdmin =
+          (activeUser.role === 'Administrador do Clube' || activeUser.role === 'TI do Clube') &&
+          Boolean(activeUser.clubId) &&
+          Boolean(club.id) &&
+          activeUser.clubId === club.id;
+        if (!isGlobalOrOrg && !isOwnClubAdmin) {
+          return {
+            ok: false,
+            error:
+              'Sem permissão: apenas o Administrador da equipa, o TI do clube ou a Administração Global podem alterar dados oficiais.',
+          };
+        }
+
+        // 3. Compute field diff & version
+        const scope = club.leagueScope || activeLeagueScope;
+        const targetId = club.id || uid('club');
+        const nextInternalId =
+          club.internalId?.trim() ||
+          existing?.internalId?.trim() ||
+          `MOC-CLB-${String(state.clubs.length + 1).padStart(4, '0')}`;
+        const changedFields: string[] = existing
+          ? (PROTECTED_FIELDS.filter(
+              (f) => String(club[f] ?? '') !== String(existing[f] ?? '')
+            ) as string[])
+          : ['registo_inicial'];
+        if (existing && (club.fifaClubId || '') !== (existing.fifaClubId || '')) {
+          changedFields.push('fifaClubId');
+        }
+        const nextVersion = existing ? (existing.officialVersion || 0) + 1 : 1;
+
+        const savedClub: Club = {
+          ...(existing || {}),
+          ...club,
+          id: targetId,
+          leagueScope: scope,
+          district: club.district ?? existing?.district ?? activeLeagueDistrict,
+          schoolId: club.schoolId ?? existing?.schoolId ?? activeLeagueSchoolId,
+          isSchoolTeam: club.isSchoolTeam ?? existing?.isSchoolTeam ?? scope === 'escolar',
+          internalId: nextInternalId,
+          fifaClubId: club.fifaClubId?.trim() || undefined,
+          officialProtected: true,
+          officialVersion: nextVersion,
+          officialUpdatedAt: nowIso,
+          officialUpdatedBy: activeUser.name,
+          officialUpdatedByRole: activeUser.role,
+          officialSyncedToCloud: Boolean(auth.currentUser?.emailVerified),
+          dataMeta: {
+            ...(existing?.dataMeta || club.dataMeta),
+            lastUpdatedAt: nowIso,
+            verifiedBy: activeUser.name,
+          },
+        };
+
+        const opType: OfficialClubHistoryEntry['operationType'] =
+          source === 'restore_backup'
+            ? 'restauracao_backup'
+            : existing
+            ? 'atualizacao_autorizada'
+            : 'registo_inicial';
+
+        const backupSnapshot: OfficialClubBackupSnapshot | null = existing
+          ? {
+              id: uid('bkp'),
+              clubId: existing.id,
+              clubName: existing.name,
+              version: existing.officialVersion || 1,
+              backupReason: reason || `Cópia automática antes da versão v${nextVersion}`,
+              snapshot: {
+                id: existing.id,
+                name: existing.name,
+                shortName: existing.shortName,
+                city: existing.city,
+                province: existing.province,
+                district: existing.district,
+                stadiumId: existing.stadiumId,
+                founded: existing.founded,
+                president: existing.president,
+                email: existing.email,
+                logoUrl: existing.logoUrl,
+                teamPhotoUrl: existing.teamPhotoUrl,
+                teamPhotoCaption: existing.teamPhotoCaption,
+                primaryColor: existing.primaryColor,
+                secondaryColor: existing.secondaryColor,
+                shieldStyle: existing.shieldStyle,
+                nickname: existing.nickname,
+                motto: existing.motto,
+                website: existing.website,
+                historySummary: existing.historySummary,
+              },
+              createdByName: activeUser.name,
+              createdByRole: activeUser.role,
+              createdByEmail: auth.currentUser?.email || activeUser.email,
+              at: nowIso,
+              syncedToCloud: false,
+            }
+          : null;
+
+        const histEntry: OfficialClubHistoryEntry = {
+          id: uid('och'),
+          clubId: targetId,
+          clubName: savedClub.name,
+          version: nextVersion,
+          operationType: opType,
+          changedFields,
+          summary: existing
+            ? `Atualização oficial v${nextVersion} (${changedFields.join(', ') || 'confirmação'})`
+            : `Registo inicial oficial de ${savedClub.name} (v1)`,
+          reason,
+          previousLogoRef: existing ? summarizeLogoRef(existing.logoUrl) : undefined,
+          newLogoRef: summarizeLogoRef(savedClub.logoUrl),
+          actorName: activeUser.name,
+          actorRole: activeUser.role,
+          actorEmail: auth.currentUser?.email || activeUser.email,
+          at: nowIso,
+          syncedToCloud: false,
+        };
+
+        const profileAudit: ProfileAuditRecord = {
+          id: uid('paud'),
+          entityType: 'clube',
+          entityId: targetId,
+          entityName: savedClub.name,
+          field: changedFields.join(', ') || 'Dados oficiais',
+          action:
+            opType === 'restauracao_backup'
+              ? `Versão restaurada (v${nextVersion})`
+              : existing
+              ? `Dados oficiais atualizados (v${nextVersion})`
+              : 'Registo oficial inicial criado',
+          actorName: activeUser.name,
+          actorRole: activeUser.role,
+          at: nowIso,
+        };
+
+        setState((s) => ({
+          ...s,
+          clubs: existing
+            ? s.clubs.map((c) => (c.id === targetId ? savedClub : c))
+            : [...s.clubs, savedClub],
+          officialClubBackups: backupSnapshot
+            ? [backupSnapshot, ...(s.officialClubBackups || [])].slice(0, 30)
+            : s.officialClubBackups || [],
+          officialClubHistory: [histEntry, ...(s.officialClubHistory || [])].slice(0, 120),
+          profileAuditHistory: [profileAudit, ...(s.profileAuditHistory || [])].slice(0, 200),
+          auditLogs: appendAuditLog(s.auditLogs, {
+            actorId: activeUser.id,
+            actorName: activeUser.name,
+            actorRole: activeUser.role,
+            action: `${histEntry.summary}${reason ? ` — ${reason}` : ''}`,
+            target: targetId,
+            severity: 'info',
+          }),
+        }));
+
+        // 4. Persist permanently to Firestore when Google/Firebase session is verified
+        if (auth.currentUser?.emailVerified) {
+          persistOfficialClubToFirestore({
+            club: savedClub,
+            previousClub: existing,
+            operationType: opType,
+            changedFields,
+            summary: histEntry.summary,
+            reason,
+            actorName: activeUser.name,
+            actorRole: activeUser.role,
+          })
+            .then((res) => {
+              if (res.synced) {
+                setState((s) => ({
+                  ...s,
+                  clubs: s.clubs.map((c) =>
+                    c.id === targetId
+                      ? { ...c, officialSyncedToCloud: true, officialVersion: res.version ?? c.officialVersion }
+                      : c
+                  ),
+                  officialClubHistory: (s.officialClubHistory || []).map((h) =>
+                    h.id === histEntry.id ? { ...h, syncedToCloud: true } : h
+                  ),
+                  officialClubBackups: backupSnapshot
+                    ? (s.officialClubBackups || []).map((b) =>
+                        b.id === backupSnapshot.id ? { ...b, syncedToCloud: true } : b
+                      )
+                    : s.officialClubBackups || [],
+                }));
+              }
+            })
+            .catch(() => {
+              // Error already surfaced via handleFirestoreError
+            });
+        }
+
+        return { ok: true, version: nextVersion };
+      },
+
+      deleteClub: (id) => {
+        const isGlobalOrOrg =
+          activeUser.role === 'Administrador Global' ||
+          activeUser.role === 'Administrador da Entidade Organizadora';
+        if (!isGlobalOrOrg) {
+          return {
+            ok: false,
+            error:
+              'Sem permissão: apenas a Administração Global ou da Entidade Organizadora pode eliminar um clube.',
+          };
+        }
+        const existing = state.clubs.find((x) => x.id === id);
+        const nowIso = new Date().toISOString();
         setState((s) => {
-          const scope = club.leagueScope || activeLeagueScope;
-          const nextInternalId =
-            club.internalId?.trim() ||
-            `MOC-CLB-${String(s.clubs.length + 1).padStart(4, '0')}`;
+          const backup: OfficialClubBackupSnapshot | null = existing
+            ? {
+                id: uid('bkp'),
+                clubId: existing.id,
+                clubName: existing.name,
+                version: existing.officialVersion || 1,
+                backupReason: 'Cópia automática antes da remoção do clube',
+                snapshot: {
+                  id: existing.id,
+                  name: existing.name,
+                  shortName: existing.shortName,
+                  city: existing.city,
+                  province: existing.province,
+                  district: existing.district,
+                  stadiumId: existing.stadiumId,
+                  founded: existing.founded,
+                  president: existing.president,
+                  email: existing.email,
+                  logoUrl: existing.logoUrl,
+                  teamPhotoUrl: existing.teamPhotoUrl,
+                  teamPhotoCaption: existing.teamPhotoCaption,
+                  primaryColor: existing.primaryColor,
+                  secondaryColor: existing.secondaryColor,
+                  shieldStyle: existing.shieldStyle,
+                  nickname: existing.nickname,
+                  motto: existing.motto,
+                  website: existing.website,
+                  historySummary: existing.historySummary,
+                },
+                createdByName: activeUser.name,
+                createdByRole: activeUser.role,
+                createdByEmail: auth.currentUser?.email || activeUser.email,
+                at: nowIso,
+                syncedToCloud: false,
+              }
+            : null;
           return {
             ...s,
-            clubs: upsert(
-              s.clubs,
-              {
-                ...club,
-                leagueScope: scope,
-                district: club.district || activeLeagueDistrict,
-                schoolId: club.schoolId || activeLeagueSchoolId,
-                isSchoolTeam: club.isSchoolTeam ?? scope === 'escolar',
-                internalId: nextInternalId,
-                fifaClubId: club.fifaClubId?.trim() || undefined,
-              },
-              'club'
-            ),
+            clubs: s.clubs.filter((x) => x.id !== id),
+            officialClubBackups: backup
+              ? [backup, ...(s.officialClubBackups || [])].slice(0, 30)
+              : s.officialClubBackups || [],
+            auditLogs: appendAuditLog(s.auditLogs, {
+              actorId: activeUser.id,
+              actorName: activeUser.name,
+              actorRole: activeUser.role,
+              action: `Clube removido com cópia de segurança preservada: ${existing?.name || id}`,
+              target: id,
+              severity: 'alerta',
+            }),
           };
-        }),
-      deleteClub: (id) => setState((s) => ({ ...s, clubs: s.clubs.filter((x) => x.id !== id) })),
+        });
+        return { ok: true };
+      },
+
+      restoreClubFromBackup: (backupId) => {
+        const backup = (state.officialClubBackups || []).find((b) => b.id === backupId);
+        if (!backup) {
+          return { ok: false, error: 'Cópia de segurança não encontrada.' };
+        }
+        const isGlobalOrOrg =
+          activeUser.role === 'Administrador Global' ||
+          activeUser.role === 'Administrador da Entidade Organizadora';
+        const isOwnClubAdmin =
+          (activeUser.role === 'Administrador do Clube' || activeUser.role === 'TI do Clube') &&
+          activeUser.clubId === backup.clubId;
+        if (!isGlobalOrOrg && !isOwnClubAdmin) {
+          return {
+            ok: false,
+            error: 'Sem permissão para restaurar a cópia de segurança deste clube.',
+          };
+        }
+        const current = state.clubs.find((c) => c.id === backup.clubId);
+        if (!current) {
+          return { ok: false, error: 'Clube não encontrado no registo atual.' };
+        }
+        const nowIso = new Date().toISOString();
+        const nextVersion = (current.officialVersion || 0) + 1;
+        const restoredClub: Club = {
+          ...current,
+          ...backup.snapshot,
+          id: current.id,
+          officialProtected: true,
+          officialVersion: nextVersion,
+          officialUpdatedAt: nowIso,
+          officialUpdatedBy: activeUser.name,
+          officialUpdatedByRole: activeUser.role,
+        };
+        const histEntry: OfficialClubHistoryEntry = {
+          id: uid('och'),
+          clubId: restoredClub.id,
+          clubName: restoredClub.name,
+          version: nextVersion,
+          operationType: 'restauracao_backup',
+          changedFields: Object.keys(backup.snapshot).filter((k) => k !== 'id'),
+          summary: `Restaurada cópia de segurança v${backup.version} (${backup.backupReason})`,
+          reason: `Recuperação manual a partir da cópia ${backup.id}`,
+          previousLogoRef: summarizeLogoRef(current.logoUrl),
+          newLogoRef: summarizeLogoRef(restoredClub.logoUrl),
+          actorName: activeUser.name,
+          actorRole: activeUser.role,
+          actorEmail: auth.currentUser?.email || activeUser.email,
+          at: nowIso,
+          syncedToCloud: false,
+        };
+        setState((s) => ({
+          ...s,
+          clubs: s.clubs.map((c) => (c.id === restoredClub.id ? restoredClub : c)),
+          officialClubHistory: [histEntry, ...(s.officialClubHistory || [])].slice(0, 120),
+          auditLogs: appendAuditLog(s.auditLogs, {
+            actorId: activeUser.id,
+            actorName: activeUser.name,
+            actorRole: activeUser.role,
+            action: histEntry.summary,
+            target: restoredClub.id,
+            severity: 'alerta',
+          }),
+        }));
+        if (auth.currentUser?.emailVerified) {
+          persistOfficialClubToFirestore({
+            club: restoredClub,
+            previousClub: current,
+            operationType: 'restauracao_backup',
+            changedFields: histEntry.changedFields,
+            summary: histEntry.summary,
+            reason: histEntry.reason,
+            actorName: activeUser.name,
+            actorRole: activeUser.role,
+          }).catch(() => {});
+        }
+        return { ok: true };
+      },
+
+      createClubBackupSnapshot: (clubId, reason) => {
+        const club = state.clubs.find((c) => c.id === clubId);
+        if (!club) return { ok: false, error: 'Clube não encontrado.' };
+        const isGlobalOrOrg =
+          activeUser.role === 'Administrador Global' ||
+          activeUser.role === 'Administrador da Entidade Organizadora';
+        const isOwnClubAdmin =
+          (activeUser.role === 'Administrador do Clube' || activeUser.role === 'TI do Clube') &&
+          activeUser.clubId === clubId;
+        if (!isGlobalOrOrg && !isOwnClubAdmin) {
+          return { ok: false, error: 'Sem permissão para criar cópia de segurança deste clube.' };
+        }
+        const nowIso = new Date().toISOString();
+        const backupLabel = reason?.trim() || 'Cópia de segurança manual';
+        const backup: OfficialClubBackupSnapshot = {
+          id: uid('bkp'),
+          clubId: club.id,
+          clubName: club.name,
+          version: club.officialVersion || 1,
+          backupReason: backupLabel,
+          snapshot: {
+            id: club.id,
+            name: club.name,
+            shortName: club.shortName,
+            city: club.city,
+            province: club.province,
+            district: club.district,
+            stadiumId: club.stadiumId,
+            founded: club.founded,
+            president: club.president,
+            email: club.email,
+            logoUrl: club.logoUrl,
+            teamPhotoUrl: club.teamPhotoUrl,
+            teamPhotoCaption: club.teamPhotoCaption,
+            primaryColor: club.primaryColor,
+            secondaryColor: club.secondaryColor,
+            shieldStyle: club.shieldStyle,
+            nickname: club.nickname,
+            motto: club.motto,
+            website: club.website,
+            historySummary: club.historySummary,
+          },
+          createdByName: activeUser.name,
+          createdByRole: activeUser.role,
+          createdByEmail: auth.currentUser?.email || activeUser.email,
+          at: nowIso,
+          syncedToCloud: false,
+        };
+        setState((s) => ({
+          ...s,
+          officialClubBackups: [backup, ...(s.officialClubBackups || [])].slice(0, 30),
+        }));
+        if (auth.currentUser?.emailVerified) {
+          createManualClubBackupInFirestore(club, backupLabel, activeUser.name, activeUser.role)
+            .then((res) => {
+              if (res.synced) {
+                setState((s) => ({
+                  ...s,
+                  officialClubBackups: (s.officialClubBackups || []).map((b) =>
+                    b.id === backup.id ? { ...b, syncedToCloud: true } : b
+                  ),
+                }));
+              }
+            })
+            .catch(() => {});
+        }
+        return { ok: true };
+      },
+
+      exportOfficialClubsBackup: () => {
+        const payload = {
+          platform: 'Moçambola — Cópia Oficial de Clubes',
+          exportedAt: new Date().toISOString(),
+          exportedBy: `${activeUser.name} (${activeUser.role})`,
+          clubsCount: state.clubs.length,
+          clubs: state.clubs,
+          officialClubHistory: state.officialClubHistory || [],
+          officialClubBackups: state.officialClubBackups || [],
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `mocambola-backup-clubes-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      },
 
       savePlayer: (player) =>
         setState((s) => {
@@ -2906,45 +3678,107 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }),
 
       updateClubTeamPhoto: (clubId, teamPhotoUrl, caption) => {
-        if (activeUser.role === 'Administrador do Clube' && activeUser.clubId && clubId !== activeUser.clubId) {
+        const isGlobalOrOrg =
+          activeUser.role === 'Administrador Global' ||
+          activeUser.role === 'Administrador da Entidade Organizadora';
+        const isOwnClubAdmin =
+          (activeUser.role === 'Administrador do Clube' || activeUser.role === 'TI do Clube') &&
+          Boolean(activeUser.clubId) &&
+          clubId === activeUser.clubId;
+        if (!isGlobalOrOrg && !isOwnClubAdmin) {
           return {
             ok: false,
             error: 'Sem permissão: não pode alterar a fotografia oficial de outro clube.',
           };
         }
+        if (teamPhotoUrl && !isSafeMediaUrl(teamPhotoUrl)) {
+          return {
+            ok: false,
+            error: 'URL de fotografia inválido ou inseguro.',
+          };
+        }
+        const existing = state.clubs.find((c) => c.id === clubId);
+        if (!existing) {
+          return { ok: false, error: 'Clube não encontrado.' };
+        }
         const nowIso = new Date().toISOString();
-        setState((s) => {
-          const club = s.clubs.find((c) => c.id === clubId);
-          if (!club) return s;
-          const audit: ProfileAuditRecord = {
-            id: uid('paud'),
-            entityType: 'clube',
-            entityId: clubId,
-            entityName: club.name,
-            field: 'Foto de família / 11 inicial',
-            action: teamPhotoUrl ? 'Fotografia oficial actualizada' : 'Fotografia removida',
+        const nextVersion = (existing.officialVersion || 0) + 1;
+        const updatedClub: Club = {
+          ...existing,
+          teamPhotoUrl: teamPhotoUrl || undefined,
+          teamPhotoCaption: caption?.trim() || undefined,
+          officialProtected: true,
+          officialVersion: nextVersion,
+          officialUpdatedAt: nowIso,
+          officialUpdatedBy: activeUser.name,
+          officialUpdatedByRole: activeUser.role,
+          dataMeta: {
+            ...existing.dataMeta,
+            lastUpdatedAt: nowIso,
+          },
+        };
+        const backup: OfficialClubBackupSnapshot = {
+          id: uid('bkp'),
+          clubId: existing.id,
+          clubName: existing.name,
+          version: existing.officialVersion || 1,
+          backupReason: 'Cópia automática antes da alteração da foto oficial da equipa',
+          snapshot: {
+            id: existing.id,
+            name: existing.name,
+            logoUrl: existing.logoUrl,
+            teamPhotoUrl: existing.teamPhotoUrl,
+            teamPhotoCaption: existing.teamPhotoCaption,
+          },
+          createdByName: activeUser.name,
+          createdByRole: activeUser.role,
+          createdByEmail: auth.currentUser?.email || activeUser.email,
+          at: nowIso,
+          syncedToCloud: false,
+        };
+        const histEntry: OfficialClubHistoryEntry = {
+          id: uid('och'),
+          clubId: existing.id,
+          clubName: existing.name,
+          version: nextVersion,
+          operationType: 'atualizacao_foto_equipa',
+          changedFields: ['teamPhotoUrl', 'teamPhotoCaption'],
+          summary: teamPhotoUrl ? 'Fotografia oficial da equipa atualizada' : 'Fotografia oficial removida',
+          actorName: activeUser.name,
+          actorRole: activeUser.role,
+          actorEmail: auth.currentUser?.email || activeUser.email,
+          at: nowIso,
+          syncedToCloud: false,
+        };
+        const audit: ProfileAuditRecord = {
+          id: uid('paud'),
+          entityType: 'clube',
+          entityId: clubId,
+          entityName: existing.name,
+          field: 'Foto de família / 11 inicial',
+          action: teamPhotoUrl ? 'Fotografia oficial actualizada' : 'Fotografia removida',
+          actorName: activeUser.name,
+          actorRole: activeUser.role,
+          at: nowIso,
+        };
+        setState((s) => ({
+          ...s,
+          clubs: s.clubs.map((c) => (c.id === clubId ? updatedClub : c)),
+          officialClubBackups: [backup, ...(s.officialClubBackups || [])].slice(0, 30),
+          officialClubHistory: [histEntry, ...(s.officialClubHistory || [])].slice(0, 120),
+          profileAuditHistory: [audit, ...(s.profileAuditHistory || [])].slice(0, 200),
+        }));
+        if (auth.currentUser?.emailVerified) {
+          persistOfficialClubToFirestore({
+            club: updatedClub,
+            previousClub: existing,
+            operationType: 'atualizacao_foto_equipa',
+            changedFields: ['teamPhotoUrl', 'teamPhotoCaption'],
+            summary: histEntry.summary,
             actorName: activeUser.name,
             actorRole: activeUser.role,
-            at: nowIso,
-          };
-          return {
-            ...s,
-            clubs: s.clubs.map((c) =>
-              c.id === clubId
-                ? {
-                    ...c,
-                    teamPhotoUrl: teamPhotoUrl || undefined,
-                    teamPhotoCaption: caption?.trim() || undefined,
-                    dataMeta: {
-                      ...c.dataMeta,
-                      lastUpdatedAt: nowIso,
-                    },
-                  }
-                : c
-            ),
-            profileAuditHistory: [audit, ...(s.profileAuditHistory || [])].slice(0, 200),
-          };
-        });
+          }).catch(() => {});
+        }
         return { ok: true };
       },
 
@@ -3265,8 +4099,34 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return { added, updated, skipped };
       },
 
-      saveMatch: (match) =>
+      saveMatch: (match) => {
+        const preComp = state.competitions.find((c) => c.id === match.competitionId);
+        const eligibility = validateMatchDivisionEligibility({
+          competition: preComp,
+          homeClubId: match.homeClubId,
+          awayClubId: match.awayClubId,
+          enrollments: state.clubEnrollments,
+          season: preComp?.season,
+        });
+        if (!eligibility.allowed) {
+          return { ok: false, error: eligibility.error || DIVISION_MISMATCH_ERROR };
+        }
+
+        let blockedByDivision = false;
         setState((s) => {
+          const compCheck = s.competitions.find((c) => c.id === match.competitionId);
+          const innerCheck = validateMatchDivisionEligibility({
+            competition: compCheck,
+            homeClubId: match.homeClubId,
+            awayClubId: match.awayClubId,
+            enrollments: s.clubEnrollments,
+            season: compCheck?.season,
+          });
+          if (!innerCheck.allowed) {
+            blockedByDivision = true;
+            return s;
+          }
+
           const existing = match.id ? s.matches.find((x) => x.id === match.id) : undefined;
           const actor = s.users.find((u) => u.id === s.activeUserId);
           const now = Date.now();
@@ -3401,19 +4261,58 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             matches: nextMatches,
             notifications: notif ? appendNotification(s.notifications, notif) : s.notifications,
           };
-        }),
+        });
 
-      addMatchesBatch: (newMatches, replaceCompetitionId) =>
+        if (blockedByDivision) {
+          return { ok: false, error: DIVISION_MISMATCH_ERROR };
+        }
+        return { ok: true };
+      },
+
+      addMatchesBatch: (newMatches, replaceCompetitionId) => {
+        let blocked = 0;
+        for (const m of newMatches) {
+          const targetComp = state.competitions.find((c) => c.id === m.competitionId);
+          const check = validateMatchDivisionEligibility({
+            competition: targetComp,
+            homeClubId: m.homeClubId,
+            awayClubId: m.awayClubId,
+            enrollments: state.clubEnrollments,
+            season: targetComp?.season,
+          });
+          if (!check.allowed) blocked += 1;
+        }
+        if (blocked > 0) {
+          return {
+            ok: false,
+            added: 0,
+            blocked,
+            error: DIVISION_MISMATCH_ERROR,
+          };
+        }
+
         setState((s) => {
+          const compMap = new Map(s.competitions.map((c) => [c.id, c]));
+          const verifiedMatches = newMatches.filter((m) =>
+            validateMatchDivisionEligibility({
+              competition: compMap.get(m.competitionId),
+              homeClubId: m.homeClubId,
+              awayClubId: m.awayClubId,
+              enrollments: s.clubEnrollments,
+              season: compMap.get(m.competitionId)?.season,
+            }).allowed
+          );
+          if (verifiedMatches.length !== newMatches.length) return s;
+
           const comp = replaceCompetitionId
             ? s.competitions.find((c) => c.id === replaceCompetitionId)
             : undefined;
           const notif = createNotification({
             type: 'jogo',
-            title: `Calendário Atualizado (${newMatches.length} jogos)`,
+            title: `Calendário Atualizado (${verifiedMatches.length} jogos)`,
             message: comp
               ? `Novo calendário publicado para ${comp.name}.`
-              : `${newMatches.length} partidas adicionadas ao calendário oficial.`,
+              : `${verifiedMatches.length} partidas adicionadas ao calendário oficial.`,
             competitionId: replaceCompetitionId,
             clubIds: comp?.clubIds,
             priority: 'normal',
@@ -3421,11 +4320,17 @@ export const MocambolaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           return {
             ...s,
             matches: replaceCompetitionId
-              ? [...s.matches.filter((m) => m.competitionId !== replaceCompetitionId), ...newMatches]
-              : [...s.matches, ...newMatches],
+              ? [
+                  ...s.matches.filter((m) => m.competitionId !== replaceCompetitionId),
+                  ...verifiedMatches,
+                ]
+              : [...s.matches, ...verifiedMatches],
             notifications: appendNotification(s.notifications, notif),
           };
-        }),
+        });
+
+        return { ok: true, added: newMatches.length, blocked: 0 };
+      },
 
       deleteMatch: (id) => setState((s) => ({ ...s, matches: s.matches.filter((x) => x.id !== id) })),
 

@@ -166,6 +166,8 @@ export const FavoriteTeamHub: React.FC<{
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="p-2 rounded-xl bg-white/10 border border-white/15 shrink-0">
               <ClubCrest
+                clubId={favoriteClub.id}
+                logoUrl={favoriteClub.logoUrl}
                 shortName={favoriteClub.shortName}
                 primaryColor={favoriteClub.primaryColor}
                 secondaryColor={favoriteClub.secondaryColor}

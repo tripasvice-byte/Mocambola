@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarDays,
   CreditCard,
+  Crown,
   Database,
   FileBarChart2,
   Film,
@@ -27,6 +28,7 @@ import {
   UserCog,
   Users,
   UsersRound,
+  Wrench,
 } from 'lucide-react';
 import { AdminModuleId, UserRole } from '../../types';
 import { canAccessModule, isSystemOwnerRole } from '../../utils/football';
@@ -74,11 +76,12 @@ export const OWNER_MENU_GROUPS: MenuGroupDef[] = [
     label: 'Gestão de Instituições',
     icon: Building2,
     items: [
-      { key: 'inst-all', label: 'Instituições Registadas', moduleId: 'platform_institutions', subTab: 'all' },
-      { key: 'inst-create', label: 'Registar Instituição', moduleId: 'platform_institutions', subTab: 'create' },
-      { key: 'inst-nat', label: 'Federação Nacional', moduleId: 'platform_institutions', subTab: 'national' },
-      { key: 'inst-prov', label: 'Associações Provinciais', moduleId: 'platform_institutions', subTab: 'provincial' },
-      { key: 'inst-access', label: 'Activação e Suspensão de Acesso', moduleId: 'platform_institutions', subTab: 'access' },
+      { key: 'inst-all', label: 'Instituições registadas', moduleId: 'platform_institutions', subTab: 'all' },
+      { key: 'inst-prov', label: 'Associações de Futebol', moduleId: 'platform_institutions', subTab: 'provincial' },
+      { key: 'inst-nat', label: 'Federações e Entidades', moduleId: 'platform_institutions', subTab: 'national' },
+      { key: 'inst-clubs', label: 'Gestão de Clubes e Equipas', moduleId: 'clubs' },
+      { key: 'inst-enrollments', label: 'Inscrições nas Competições', moduleId: 'platform_institutions', subTab: 'enrollments' },
+      { key: 'inst-history', label: 'Histórico dos Clubes', moduleId: 'platform_institutions', subTab: 'history' },
     ],
   },
   {
@@ -116,7 +119,7 @@ export const OWNER_MENU_GROUPS: MenuGroupDef[] = [
   {
     id: 'manutencao',
     label: 'Manutenção e Actualizações',
-    icon: RefreshCw,
+    icon: Wrench,
     items: [
       { key: 'mnt-updates', label: 'Actualizações & Versões', moduleId: 'platform_maintenance' },
       { key: 'mnt-diag', label: 'Manutenção & Diagnósticos', moduleId: 'platform_maintenance' },
@@ -143,7 +146,7 @@ export const OWNER_MENU_GROUPS: MenuGroupDef[] = [
   {
     id: 'conta_proprietario',
     label: 'Conta do Proprietário',
-    icon: UserCheck,
+    icon: Crown,
     items: [
       { key: 'own-profile', label: 'Meu Perfil & Segurança', moduleId: 'owner_account' },
       { key: 'own-exit', label: 'Terminar Sessão', moduleId: 'owner_account', action: 'exit' },

@@ -321,6 +321,8 @@ export const TransfersPage: React.FC<{
                 >
                   {from && (
                     <ClubCrest
+                      clubId={from.id}
+                      logoUrl={from.logoUrl}
                       shortName={from.shortName}
                       primaryColor={from.primaryColor}
                       secondaryColor={from.secondaryColor}
@@ -338,6 +340,8 @@ export const TransfersPage: React.FC<{
                 >
                   {to && (
                     <ClubCrest
+                      clubId={to.id}
+                      logoUrl={to.logoUrl}
                       shortName={to.shortName}
                       primaryColor={to.primaryColor}
                       secondaryColor={to.secondaryColor}

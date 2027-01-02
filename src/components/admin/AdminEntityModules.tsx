@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Check, Edit3, Plus, Trash2, Upload, User, X } from 'lucide-react';
+import { AlertTriangle, Camera, Check, CheckCircle2, Edit3, Lock, Plus, ShieldCheck, Trash2, Upload, User, X } from 'lucide-react';
 import { TODAY_ISO } from '../../data/seedData';
 import { useScopedLeagueData } from '../../hooks/useScopedLeagueData';
+import { isSafeMediaUrl, processImageFileForPersistence } from '../../services/officialClubsFirestore';
 import { useMocambola } from '../../store/MocambolaContext';
 import { Club, Coach, Player, PlayerPosition, PlayerRegistrationSource, PlayerStatus, ShieldStyle, Transfer } from '../../types';
 import { CURRENT_SEASON, getLeagueMeta, MOZAMBIQUE_DISTRICTS, PROVINCES } from '../../utils/football';
 import { ClubCrest } from '../shared/ClubCrest';
 import { ClubDataGovernancePanel } from './ClubDataGovernancePanel';
+import { ClubProtectionPanel } from './ClubProtectionPanel';
 
 function handleImageUpload(file: File | undefined, onLoaded: (dataUrl: string) => void) {
   if (!file) return;
@@ -24,12 +26,27 @@ export const ClubsAdminModule: React.FC = () => {
   const { state, activeUser, t, saveClub, deleteClub, getStadium } = useMocambola();
   const scoped = useScopedLeagueData();
   const leagueMeta = getLeagueMeta(scoped.scope);
-  const [clubView, setClubView] = useState<'clubs' | 'photos' | 'staff' | 'verify' | 'sources'>('clubs');
+  const [clubView, setClubView] = useState<'clubs' | 'photos' | 'staff' | 'verify' | 'sources' | 'protection'>('clubs');
   const [editing, setEditing] = useState<(Omit<Club, 'id'> & { id?: string }) | null>(null);
-  const isClubAdmin = activeUser.role === 'Administrador do Clube';
+  const [updateReason, setUpdateReason] = useState('');
+  const [confirmClearLogo, setConfirmClearLogo] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [teamPhotoBusy, setTeamPhotoBusy] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const isClubAdmin =
+    activeUser.role === 'Administrador do Clube' || activeUser.role === 'TI do Clube';
   const visibleClubs = isClubAdmin && activeUser.clubId
     ? scoped.clubs.filter((c) => c.id === activeUser.clubId)
     : scoped.clubs;
+
+  const openEditClub = (c: Club) => {
+    setUpdateReason('');
+    setConfirmClearLogo(false);
+    setModalError(null);
+    setFeedback(null);
+    setEditing({ ...c });
+  };
 
   const openNew = () => {
     const prov = scoped.province || 'Maputo Cidade';
@@ -43,6 +60,10 @@ export const ClubsAdminModule: React.FC = () => {
         ? state.entities.find((e) => e.level === 'provincial')?.id || 'ent-fmf'
         : state.entities[1]?.id || 'ent-lmf';
 
+    setUpdateReason('');
+    setConfirmClearLogo(false);
+    setModalError(null);
+    setFeedback(null);
     setEditing({
       name: '',
       shortName: '',
@@ -67,12 +88,51 @@ export const ClubsAdminModule: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !editing.name.trim()) return;
-    saveClub({
-      ...editing,
-      leagueScope: editing.leagueScope || scoped.scope,
-      shortName: (editing.shortName || editing.name.slice(0, 3)).toUpperCase(),
+    setModalError(null);
+    if (editing.logoUrl && !isSafeMediaUrl(editing.logoUrl)) {
+      setModalError('O URL do logótipo é inválido ou inseguro. Use HTTPS ou carregue uma imagem.');
+      return;
+    }
+    if (editing.teamPhotoUrl && !isSafeMediaUrl(editing.teamPhotoUrl)) {
+      setModalError('O URL da foto da equipa é inválido ou inseguro. Use HTTPS ou carregue uma imagem.');
+      return;
+    }
+    const res = saveClub(
+      {
+        ...editing,
+        founded: Number(editing.founded) || 2000,
+        leagueScope: editing.leagueScope || scoped.scope,
+        shortName: (editing.shortName || editing.name.slice(0, 3)).toUpperCase(),
+      },
+      {
+        source: editing.id ? 'manual_authorized' : 'initial_registration',
+        reason: updateReason.trim() || undefined,
+      }
+    );
+    if (!res.ok) {
+      setModalError(res.error || 'Não foi possível guardar os dados do clube.');
+      return;
+    }
+    setFeedback({
+      type: 'ok',
+      text: `Todos os dados e logótipo de ${editing.name} foram aplicados no portal público (v${res.version || 1}).`,
     });
     setEditing(null);
+    setUpdateReason('');
+    setConfirmClearLogo(false);
+    setModalError(null);
+  };
+
+  const handleDeleteClub = (id: string, name: string) => {
+    const res = deleteClub(id);
+    if (!res.ok) {
+      setFeedback({ type: 'err', text: res.error || 'Sem permissão para remover este clube.' });
+    } else {
+      setFeedback({
+        type: 'ok',
+        text: `Clube ${name} removido com cópia de segurança preservada.`,
+      });
+    }
   };
 
   return (
@@ -105,6 +165,7 @@ export const ClubsAdminModule: React.FC = () => {
             ['staff', 'Direcção & Staff'],
             ['verify', 'Verificação & Duplicados'],
             ['sources', 'Fontes & Importação'],
+            ['protection', 'Proteção & Backups'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -122,13 +183,40 @@ export const ClubsAdminModule: React.FC = () => {
         ))}
       </div>
 
+      {feedback && (
+        <div
+          className={`flex items-center justify-between gap-2 px-4 py-2.5 rounded-[3px] border text-xs font-medium ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-red-50 border-red-200 text-red-900'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            {feedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            )}
+            {feedback.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-[11px] font-bold opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
       {isClubAdmin && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-[3px] px-4 py-2.5 text-xs font-medium">
           {t('workspace.clubScopeNotice')}
         </div>
       )}
 
-      {clubView !== 'clubs' && <ClubDataGovernancePanel mode={clubView} />}
+      {clubView === 'protection' && <ClubProtectionPanel />}
+      {clubView !== 'clubs' && clubView !== 'protection' && <ClubDataGovernancePanel mode={clubView} />}
 
       {clubView === 'clubs' && (
 
@@ -158,7 +246,12 @@ export const ClubsAdminModule: React.FC = () => {
               visibleClubs.map((c) => {
                 const sch = c.schoolId ? scoped.allSchoolsMap.get(c.schoolId) : undefined;
                 return (
-                  <tr key={c.id} className="hover:bg-[#F8F9FA]">
+                  <tr
+                    key={c.id}
+                    onClick={() => openEditClub(c)}
+                    title={`Clique para editar ${c.name} e carregar logótipo`}
+                    className="hover:bg-emerald-50/60 transition-colors cursor-pointer group"
+                  >
                     <td className="py-2.5 px-3">
                       <div className="flex items-center gap-2.5">
                         <ClubCrest
@@ -171,7 +264,16 @@ export const ClubsAdminModule: React.FC = () => {
                           size={40}
                         />
                         <div>
-                          <p className="font-semibold text-[#111318]">{c.name}</p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-semibold text-[#111318] group-hover:text-[#047857] transition-colors">{c.name}</p>
+                            <span
+                              title="Logótipo e dados oficiais protegidos contra sobrescrita automática"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-bold"
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              v{c.officialVersion || 1}
+                            </span>
+                          </div>
                           <p className="text-[11px] text-[#5A6270]">
                             {c.shortName}
                             {sch ? ` · ${sch.name}` : ''}
@@ -189,9 +291,29 @@ export const ClubsAdminModule: React.FC = () => {
                     <td className="py-2.5 px-2">{c.president}</td>
                     <td className="py-2.5 px-2 text-center tabular-nums">{c.founded}</td>
                     <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                      <button onClick={() => setEditing({ ...c })} className="p-1.5 hover:text-[#FF4B44] cursor-pointer"><Edit3 className="w-3.5 h-3.5" /></button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditClub(c);
+                        }}
+                        title="Editar clube e carregar logótipo"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CBD5E1] bg-white hover:border-[#FF4B44] hover:text-[#FF4B44] text-[11px] font-semibold cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" /> Editar
+                      </button>
                       {!isClubAdmin && (
-                        <button onClick={() => deleteClub(c.id)} className="p-1.5 text-red-600 ml-1 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteClub(c.id, c.name);
+                          }}
+                          title="Eliminar clube"
+                          className="p-1.5 text-red-600 ml-1 hover:bg-red-50 rounded cursor-pointer align-middle"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -204,44 +326,135 @@ export const ClubsAdminModule: React.FC = () => {
       )}
 
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-y-auto">
-          <form onSubmit={handleSubmit} className="bg-white rounded-md border border-[#E4E6EB] w-full max-w-lg overflow-hidden text-xs my-auto">
-            <div className="px-5 py-3.5 border-b border-[#E4E6EB] flex items-center justify-between">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setEditing(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSubmit}
+            className="bg-white rounded-md border border-[#E4E6EB] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden text-xs shadow-xl"
+          >
+            <div className="px-5 py-3.5 border-b border-[#E4E6EB] flex items-center justify-between shrink-0 bg-white">
               <h2 className="font-display font-bold text-lg">{editing.id ? t('admin.editClub') : t('admin.registerClub')}</h2>
               <button type="button" onClick={() => setEditing(null)} className="cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
-            <div className="p-5 space-y-3">
+            <div className="p-5 space-y-3 overflow-y-auto flex-1">
+              <div className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 rounded px-3 py-2 text-[11px] text-emerald-900">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <span>
+                  Ao salvar, o logótipo e todos os dados oficiais são aplicados imediatamente em todo o portal público (clube, jogos, classificações e cabeçalhos) com cópia de segurança da versão anterior.
+                </span>
+              </div>
+              {modalError && (
+                <div className="flex items-center gap-2 bg-red-50 border border-red-300 rounded px-3 py-2 text-[11px] text-red-900 font-semibold">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-4 bg-[#F8F9FA] p-3 rounded border border-[#E4E6EB]">
-                <ClubCrest
-                  clubId={editing.id}
-                  logoUrl={editing.logoUrl}
-                  shortName={editing.shortName || 'CLB'}
-                  primaryColor={editing.primaryColor}
-                  secondaryColor={editing.secondaryColor}
-                  shieldStyle={editing.shieldStyle}
-                  size={80}
-                />
+                <label className="relative group cursor-pointer shrink-0" title="Clique para carregar logótipo oficial">
+                  <ClubCrest
+                    clubId={editing.id}
+                    logoUrl={editing.logoUrl}
+                    shortName={editing.shortName || 'CLB'}
+                    primaryColor={editing.primaryColor}
+                    secondaryColor={editing.secondaryColor}
+                    shieldStyle={editing.shieldStyle}
+                    size={84}
+                  />
+                  <span className="absolute inset-0 rounded bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                    <Camera className="w-5 h-5" />
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setModalError(null);
+                      setUploadBusy(true);
+                      try {
+                        const res = await processImageFileForPersistence(file, 'logo');
+                        if (res.error) {
+                          setModalError(res.error);
+                        } else if (res.dataUrl) {
+                          setEditing({ ...editing, logoUrl: res.dataUrl });
+                          setConfirmClearLogo(false);
+                        }
+                      } catch {
+                        setModalError('Erro ao processar o ficheiro de logótipo.');
+                      } finally {
+                        setUploadBusy(false);
+                      }
+                    }}
+                  />
+                </label>
                 <div className="flex-1 min-w-[200px] space-y-1.5">
                   <p className="font-semibold">{t('admin.crestPreview')}</p>
                   <p className="text-[11px] text-[#5A6270]">{t('admin.crestHint')}</p>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-[#D1D5DB] rounded cursor-pointer hover:border-[#FF4B44] font-semibold text-[11px]">
-                      <Upload className="w-3.5 h-3.5 text-[#FF4B44]" /> Carregar logótipo oficial
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FF4B44] hover:bg-[#E03A34] text-white rounded cursor-pointer font-semibold text-[11px]">
+                      <Upload className="w-3.5 h-3.5" />
+                      {uploadBusy ? 'A otimizar imagem...' : 'Carregar logótipo'}
                       <input
                         type="file"
                         accept="image/*"
                         className="hidden"
-                        onChange={(e) => handleImageUpload(e.target.files?.[0], (logoUrl) => setEditing({ ...editing, logoUrl }))}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setModalError(null);
+                          setUploadBusy(true);
+                          try {
+                            const res = await processImageFileForPersistence(file, 'logo');
+                            if (res.error) {
+                              setModalError(res.error);
+                            } else if (res.dataUrl) {
+                              setEditing({ ...editing, logoUrl: res.dataUrl });
+                              setConfirmClearLogo(false);
+                            }
+                          } catch {
+                            setModalError('Erro ao processar o ficheiro de logótipo.');
+                          } finally {
+                            setUploadBusy(false);
+                          }
+                        }}
                       />
                     </label>
-                    {editing.logoUrl && (
+                    {editing.logoUrl && !confirmClearLogo && (
                       <button
                         type="button"
-                        onClick={() => setEditing({ ...editing, logoUrl: undefined })}
+                        onClick={() => setConfirmClearLogo(true)}
                         className="px-2 py-1 text-[11px] text-red-600 hover:underline cursor-pointer"
                       >
-                        Usar emblema vetorial
+                        Remover logótipo personalizado
                       </button>
+                    )}
+                    {editing.logoUrl && confirmClearLogo && (
+                      <span className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded px-2 py-1 text-[10px]">
+                        <span className="font-semibold text-red-800">Substituir?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditing({ ...editing, logoUrl: undefined });
+                            setConfirmClearLogo(false);
+                          }}
+                          className="font-bold text-red-700 hover:underline cursor-pointer"
+                        >
+                          Sim
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearLogo(false)}
+                          className="text-[#475569] hover:underline cursor-pointer"
+                        >
+                          Não
+                        </button>
+                      </span>
                     )}
                   </div>
                 </div>
@@ -355,11 +568,31 @@ export const ClubsAdminModule: React.FC = () => {
                   </select>
                 </label>
                 <label className="block">
-                  <span className="font-semibold block mb-1">Alcunha / Lema do Clube</span>
+                  <span className="font-semibold block mb-1">Alcunha</span>
                   <input
-                    value={editing.motto || editing.nickname || ''}
+                    value={editing.nickname || ''}
+                    onChange={(e) => setEditing({ ...editing, nickname: e.target.value })}
+                    placeholder="Ex: Touros, Canarinhos, Locomotivas"
+                    className="w-full border border-[#D1D5DB] rounded px-2.5 py-2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-semibold block mb-1">Lema do Clube</span>
+                  <input
+                    value={editing.motto || ''}
                     onChange={(e) => setEditing({ ...editing, motto: e.target.value })}
-                    placeholder="Ex: Hidroeléctricos · Juntos Somos Mais Fortes"
+                    placeholder="Ex: Juntos Somos Mais Fortes"
+                    className="w-full border border-[#D1D5DB] rounded px-2.5 py-2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-semibold block mb-1">{t('clubs.founded')}</span>
+                  <input
+                    type="number"
+                    min={1850}
+                    max={2100}
+                    value={editing.founded || ''}
+                    onChange={(e) => setEditing({ ...editing, founded: Number(e.target.value) || 2000 })}
                     className="w-full border border-[#D1D5DB] rounded px-2.5 py-2"
                   />
                 </label>
@@ -398,11 +631,84 @@ export const ClubsAdminModule: React.FC = () => {
                     className="w-full border border-[#D1D5DB] rounded px-2.5 py-2 font-mono text-[11px]"
                   />
                 </label>
+                <label className="col-span-2 block">
+                  <span className="font-semibold block mb-1">Resumo Histórico / Sobre o Clube</span>
+                  <textarea
+                    rows={3}
+                    value={editing.historySummary || ''}
+                    onChange={(e) => setEditing({ ...editing, historySummary: e.target.value })}
+                    placeholder="Descrição oficial apresentada no portal público do clube..."
+                    className="w-full border border-[#D1D5DB] rounded px-2.5 py-2 text-[11px]"
+                  />
+                </label>
+                <div className="col-span-2 bg-[#F8F9FA] border border-[#E4E6EB] rounded p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-semibold">Foto Oficial da Equipa / 11 Inicial (Opcional)</span>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-[#D1D5DB] rounded cursor-pointer hover:border-[#FF4B44] font-semibold text-[11px]">
+                        <Upload className="w-3.5 h-3.5 text-[#FF4B44]" />
+                        {teamPhotoBusy ? 'A carregar...' : 'Carregar foto'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            setModalError(null);
+                            setTeamPhotoBusy(true);
+                            try {
+                              const res = await processImageFileForPersistence(file, 'teamPhoto');
+                              if (res.error) setModalError(res.error);
+                              else if (res.dataUrl) setEditing({ ...editing, teamPhotoUrl: res.dataUrl });
+                            } catch {
+                              setModalError('Erro ao processar a fotografia da equipa.');
+                            } finally {
+                              setTeamPhotoBusy(false);
+                            }
+                          }}
+                        />
+                      </label>
+                      {editing.teamPhotoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ ...editing, teamPhotoUrl: undefined })}
+                          className="text-[11px] text-red-600 hover:underline cursor-pointer"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {editing.teamPhotoUrl && (
+                    <img
+                      src={editing.teamPhotoUrl}
+                      alt="Foto da equipa"
+                      className="w-full h-32 object-cover rounded border border-[#E4E6EB]"
+                    />
+                  )}
+                  <input
+                    value={editing.teamPhotoCaption || ''}
+                    onChange={(e) => setEditing({ ...editing, teamPhotoCaption: e.target.value })}
+                    placeholder="Legenda da foto (ex: Plantel principal 2027)"
+                    className="w-full border border-[#D1D5DB] rounded px-2.5 py-1.5 bg-white text-[11px]"
+                  />
+                </div>
+                <label className="col-span-2 block">
+                  <span className="font-semibold block mb-1">Motivo da atualização oficial (opcional, registado no histórico)</span>
+                  <input
+                    value={updateReason}
+                    onChange={(e) => setUpdateReason(e.target.value)}
+                    placeholder="Ex: Novo emblema oficial aprovado em Assembleia Geral"
+                    className="w-full border border-[#D1D5DB] rounded px-2.5 py-2 text-[11px]"
+                  />
+                </label>
               </div>
             </div>
-            <div className="px-5 py-3 border-t border-[#E4E6EB] flex justify-end gap-2 bg-[#F8F9FA]">
+            <div className="px-5 py-3 border-t border-[#E4E6EB] flex justify-end gap-2 bg-[#F8F9FA] shrink-0">
               <button type="button" onClick={() => setEditing(null)} className="px-3 py-1.5 border border-[#D1D5DB] rounded bg-white cursor-pointer">{t('common.cancel')}</button>
-              <button type="submit" className="px-4 py-1.5 bg-[#FF4B44] text-white font-semibold rounded cursor-pointer">{t('common.save')}</button>
+              <button type="submit" disabled={uploadBusy || teamPhotoBusy} className="px-4 py-1.5 bg-[#FF4B44] hover:bg-[#E03A34] text-white font-semibold rounded cursor-pointer disabled:opacity-60">{t('common.save')}</button>
             </div>
           </form>
         </div>

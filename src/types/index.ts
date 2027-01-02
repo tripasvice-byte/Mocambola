@@ -348,6 +348,61 @@ export interface Club {
   teamPhotoCaption?: string;
   historySummary?: string;
   dataMeta?: DataSourceMeta;
+  officialProtected?: boolean;
+  officialVersion?: number;
+  officialUpdatedAt?: string;
+  officialUpdatedBy?: string;
+  officialUpdatedByRole?: string;
+  officialSyncedToCloud?: boolean;
+}
+
+export type ClubSaveSource =
+  | 'initial_registration'
+  | 'manual_authorized'
+  | 'sync_automatic'
+  | 'restore_backup';
+
+export interface ClubSaveOptions {
+  source?: ClubSaveSource;
+  reason?: string;
+}
+
+export interface OfficialClubHistoryEntry {
+  id: string;
+  clubId: string;
+  clubName: string;
+  version: number;
+  operationType:
+    | 'registo_inicial'
+    | 'atualizacao_autorizada'
+    | 'restauracao_backup'
+    | 'atualizacao_foto_equipa'
+    | 'protecao_ativada'
+    | 'bloqueio_sobrescrita';
+  changedFields: string[];
+  summary: string;
+  reason?: string;
+  previousLogoRef?: string;
+  newLogoRef?: string;
+  actorName: string;
+  actorRole: string;
+  actorEmail?: string;
+  at: string;
+  syncedToCloud?: boolean;
+}
+
+export interface OfficialClubBackupSnapshot {
+  id: string;
+  clubId: string;
+  clubName: string;
+  version: number;
+  backupReason: string;
+  snapshot: Partial<Club>;
+  createdByName: string;
+  createdByRole: string;
+  createdByEmail?: string;
+  at: string;
+  syncedToCloud?: boolean;
 }
 
 export type DataVerificationStatus =
@@ -1085,11 +1140,49 @@ export interface MocambolaState {
   clubStaff?: ClubStaffMember[];
   dataSources?: DataSourceConnector[];
   profileAuditHistory?: ProfileAuditRecord[];
+  officialClubHistory?: OfficialClubHistoryEntry[];
+  officialClubBackups?: OfficialClubBackupSnapshot[];
   competitionDisciplineRules?: CompetitionDisciplineRules[];
   disciplinarySanctions?: DisciplinarySanction[];
   disciplinaryAppeals?: DisciplinaryAppealRecord[];
   cardAuditLog?: CardAuditEntry[];
   mocambolaAccessEditions?: MocambolaAccessEdition[];
+  clubEnrollments?: ClubDivisionEnrollment[];
+  divisionCorrectionLog?: DivisionCorrectionRecord[];
+}
+
+export interface ClubDivisionEnrollment {
+  id: string;
+  clubId: string;
+  competitionId: string;
+  divisionId: DivisionTier;
+  season: string;
+  status: 'ativo' | 'promovido' | 'despromovido' | 'historico';
+  groupName?: string;
+  previousDivisionId?: DivisionTier;
+  previousCompetitionId?: string;
+  validatedBy?: string;
+  validatedAt?: string;
+  note?: string;
+}
+
+export interface DivisionCorrectionRecord {
+  id: string;
+  timestamp: string;
+  type:
+    | 'club_removed_wrong_division'
+    | 'club_overlap_resolved'
+    | 'group_overlap_resolved'
+    | 'match_removed_cross_division'
+    | 'match_flagged_historical_cross_division'
+    | 'enrollment_synced';
+  description: string;
+  clubId?: string;
+  matchId?: string;
+  competitionId: string;
+  fromDivisionId?: DivisionTier;
+  toDivisionId?: DivisionTier;
+  season: string;
 }
 
 export type AccessRegion = 'Norte' | 'Centro' | 'Sul';

@@ -806,6 +806,8 @@ export const PublicAuthForm: React.FC<PublicAuthFormProps> = ({
                     }`}
                   >
                     <ClubCrest
+                      clubId={club.id}
+                      logoUrl={club.logoUrl}
                       shortName={club.shortName}
                       primaryColor={club.primaryColor}
                       secondaryColor={club.secondaryColor}
@@ -1232,6 +1234,8 @@ export const ChangeFavoriteTeamModal: React.FC<{
                   }`}
                 >
                   <ClubCrest
+                    clubId={club.id}
+                    logoUrl={club.logoUrl}
                     shortName={club.shortName}
                     primaryColor={club.primaryColor}
                     secondaryColor={club.secondaryColor}

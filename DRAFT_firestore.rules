@@ -1,12 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Pillar 1 / Safety Net: Default-deny catch-all
+    // Safety Net: Default-deny catch-all
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // --- Pillar 3 & Auth Primitives ---
+    // --- Path & Identity Primitives ---
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -31,14 +31,39 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.token.email == 'tripasvice@gmail.com';
     }
 
+    function isGlobalOrOrgAdminDoc() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in [
+          'Administrador Global',
+          'Administrador da Entidade Organizadora'
+        ];
+    }
+
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isBootstrappedAdmin() || isGlobalOrOrgAdminDoc();
+    }
+
+    function isClubAdminFor(clubId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in [
+          'Administrador do Clube',
+          'TI do Clube'
+        ]
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.clubId == clubId;
+    }
+
+    function canManageOfficialClub(clubId) {
+      return isAdmin() || isClubAdminFor(clubId);
     }
 
     function isValidOptionalString(data, key, maxLen) {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
     }
 
     function isValidStringArray(arr, maxItems, maxItemLen) {
@@ -47,14 +72,20 @@ service cloud.firestore {
       );
     }
 
-    // --- Validation Blueprints (Anti-Update-Gap) ---
+    // --- Validation Blueprints ---
     function isValidAdminRecord(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'role', 'ownerUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'role', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'clubId', 'ownerUid', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
-        && data.role in ['Administrador Global', 'Administrador da Entidade Organizadora']
+        && data.role in [
+          'Administrador Global',
+          'Administrador da Entidade Organizadora',
+          'Administrador do Clube',
+          'TI do Clube'
+        ]
+        && isValidOptionalString(data, 'clubId', 128)
         && isValidId(data.ownerUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -165,9 +196,144 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isSafeMediaRef(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is string
+        && data[key].size() <= maxLen
+        && (
+          data[key] == ''
+          || data[key].matches('^https://.*')
+          || data[key].matches('^http://.*')
+          || data[key].matches('^/[a-zA-Z0-9_\\-./%]+$')
+          || data[key].matches('^data:image/(png|jpeg|jpg|webp|gif|svg\\+xml);base64,[A-Za-z0-9+/=]+$')
+        )
+      );
+    }
+
+    function isValidOfficialClub(data, docId) {
+      return data.keys().hasAll([
+        'id', 'internalId', 'name', 'shortName', 'province',
+        'officialLocked', 'version', 'updatedByName', 'updatedByRole',
+        'ownerUid', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'internalId', 'name', 'shortName', 'city', 'province', 'district',
+        'stadiumId', 'founded', 'president', 'logoUrl', 'teamPhotoUrl', 'teamPhotoCaption',
+        'primaryColor', 'secondaryColor', 'shieldStyle', 'nickname', 'motto', 'website',
+        'historySummary', 'officialLocked', 'version', 'updatedByName', 'updatedByRole',
+        'ownerUid', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id) && data.id == docId
+      && isValidId(data.internalId) && data.internalId.size() >= 2 && data.internalId.size() <= 64
+      && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+      && data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 20
+      && isValidOptionalString(data, 'city', 100)
+      && data.province is string && data.province.size() >= 2 && data.province.size() <= 80
+      && isValidOptionalString(data, 'district', 80)
+      && isValidOptionalString(data, 'stadiumId', 128)
+      && isValidOptionalNumber(data, 'founded', 1850, 2100)
+      && isValidOptionalString(data, 'president', 140)
+      && isSafeMediaRef(data, 'logoUrl', 400000)
+      && isSafeMediaRef(data, 'teamPhotoUrl', 450000)
+      && isValidOptionalString(data, 'teamPhotoCaption', 240)
+      && isValidOptionalString(data, 'primaryColor', 24)
+      && isValidOptionalString(data, 'secondaryColor', 24)
+      && (!('shieldStyle' in data) || data.shieldStyle in ['classic', 'stripes', 'sash', 'halves', 'circle', 'chevron'])
+      && isValidOptionalString(data, 'nickname', 120)
+      && isValidOptionalString(data, 'motto', 200)
+      && isValidOptionalString(data, 'website', 240)
+      && isValidOptionalString(data, 'historySummary', 2000)
+      && data.officialLocked is bool
+      && data.version is number && data.version >= 1
+      && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 140
+      && data.updatedByRole is string && data.updatedByRole.size() >= 1 && data.updatedByRole.size() <= 80
+      && isValidId(data.ownerUid)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidOfficialClubHistory(data, docId) {
+      return data.keys().hasAll([
+        'id', 'clubId', 'clubName', 'version', 'operationType', 'changedFields',
+        'summary', 'actorUid', 'actorEmail', 'actorName', 'actorRole',
+        'ownerUid', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'clubId', 'clubName', 'version', 'operationType', 'changedFields',
+        'summary', 'reason', 'previousLogoRef', 'newLogoRef',
+        'actorUid', 'actorEmail', 'actorName', 'actorRole',
+        'ownerUid', 'createdAt'
+      ])
+      && isValidId(data.id) && data.id == docId
+      && isValidId(data.clubId)
+      && data.clubName is string && data.clubName.size() >= 1 && data.clubName.size() <= 140
+      && data.version is number && data.version >= 1
+      && data.operationType in [
+        'registo_inicial',
+        'atualizacao_autorizada',
+        'restauracao_backup',
+        'atualizacao_foto_equipa',
+        'protecao_ativada'
+      ]
+      && isValidStringArray(data.changedFields, 30, 80)
+      && data.summary is string && data.summary.size() <= 600
+      && isValidOptionalString(data, 'reason', 400)
+      && isValidOptionalString(data, 'previousLogoRef', 500)
+      && isValidOptionalString(data, 'newLogoRef', 500)
+      && isValidId(data.actorUid)
+      && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+      && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 140
+      && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 80
+      && isValidId(data.ownerUid)
+      && data.createdAt is timestamp;
+    }
+
+    function isValidOfficialClubBackup(data, docId) {
+      return data.keys().hasAll([
+        'id', 'clubId', 'clubName', 'version', 'backupReason',
+        'createdByUid', 'createdByEmail', 'createdByName', 'createdByRole',
+        'ownerUid', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'clubId', 'clubName', 'version', 'backupReason',
+        'name', 'shortName', 'city', 'province', 'district', 'stadiumId',
+        'founded', 'president', 'logoUrl', 'primaryColor', 'secondaryColor',
+        'shieldStyle', 'nickname', 'motto', 'website', 'historySummary',
+        'createdByUid', 'createdByEmail', 'createdByName', 'createdByRole',
+        'ownerUid', 'createdAt'
+      ])
+      && isValidId(data.id) && data.id == docId
+      && isValidId(data.clubId)
+      && data.clubName is string && data.clubName.size() >= 1 && data.clubName.size() <= 140
+      && data.version is number && data.version >= 0
+      && data.backupReason is string && data.backupReason.size() <= 300
+      && isValidOptionalString(data, 'name', 140)
+      && isValidOptionalString(data, 'shortName', 20)
+      && isValidOptionalString(data, 'city', 100)
+      && isValidOptionalString(data, 'province', 80)
+      && isValidOptionalString(data, 'district', 80)
+      && isValidOptionalString(data, 'stadiumId', 128)
+      && isValidOptionalNumber(data, 'founded', 1850, 2100)
+      && isValidOptionalString(data, 'president', 140)
+      && isSafeMediaRef(data, 'logoUrl', 400000)
+      && isValidOptionalString(data, 'primaryColor', 24)
+      && isValidOptionalString(data, 'secondaryColor', 24)
+      && (!('shieldStyle' in data) || data.shieldStyle in ['classic', 'stripes', 'sash', 'halves', 'circle', 'chevron'])
+      && isValidOptionalString(data, 'nickname', 120)
+      && isValidOptionalString(data, 'motto', 200)
+      && isValidOptionalString(data, 'website', 240)
+      && isValidOptionalString(data, 'historySummary', 2000)
+      && isValidId(data.createdByUid)
+      && data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 160
+      && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 140
+      && data.createdByRole is string && data.createdByRole.size() >= 1 && data.createdByRole.size() <= 80
+      && isValidId(data.ownerUid)
+      && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
-    // Administrators Registry (PII protected, no self-elevation)
+    // Administrators Registry
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isBootstrappedAdmin() || (isVerifiedUser() && request.auth.uid == uid));
       allow list: if isBootstrappedAdmin() && resource.data.uid is string;
@@ -183,11 +349,71 @@ service cloud.firestore {
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'email', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'clubId', 'email', 'updatedAt']);
       allow delete: if isBootstrappedAdmin() && isValidId(uid);
     }
 
-    // FIFA Connect Players (PII strictly restricted to verified admins)
+    // Protected Official Club Identity & Logos (public read of non-PII brand data; zero auto-overwrite; no deletion)
+    match /official_clubs/{clubId} {
+      allow get: if isValidId(clubId);
+      allow list: if resource.data.id is string;
+      allow create: if isVerifiedUser()
+        && isValidId(clubId)
+        && isValidOfficialClub(incoming(), clubId)
+        && canManageOfficialClub(clubId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().version == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(clubId)
+        && isValidOfficialClub(incoming(), clubId)
+        && canManageOfficialClub(clubId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().internalId == existing().internalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'shortName', 'city', 'province', 'district', 'stadiumId',
+          'founded', 'president', 'logoUrl', 'teamPhotoUrl', 'teamPhotoCaption',
+          'primaryColor', 'secondaryColor', 'shieldStyle', 'nickname', 'motto',
+          'website', 'historySummary', 'officialLocked', 'version',
+          'updatedByName', 'updatedByRole', 'updatedAt'
+        ]);
+      // Official club records must never be silently deleted from client SDK
+      allow delete: if false;
+    }
+
+    // Official Club Audit History (strictly private to authorized admins, immutable append-only)
+    match /official_club_history/{historyId} {
+      allow get: if isValidId(historyId) && isVerifiedUser() && (isAdmin() || isClubAdminFor(resource.data.clubId));
+      allow list: if isVerifiedUser() && (isAdmin() || isClubAdminFor(resource.data.clubId));
+      allow create: if isVerifiedUser()
+        && isValidId(historyId)
+        && isValidOfficialClubHistory(incoming(), historyId)
+        && canManageOfficialClub(incoming().clubId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Official Club Backups (strictly private to authorized admins, immutable recovery snapshots)
+    match /official_club_backups/{backupId} {
+      allow get: if isValidId(backupId) && isVerifiedUser() && (isAdmin() || isClubAdminFor(resource.data.clubId));
+      allow list: if isVerifiedUser() && (isAdmin() || isClubAdminFor(resource.data.clubId));
+      allow create: if isVerifiedUser()
+        && isValidId(backupId)
+        && isValidOfficialClubBackup(incoming(), backupId)
+        && canManageOfficialClub(incoming().clubId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // FIFA Connect Players (PII protected)
     match /fifa_connect_players/{playerId} {
       allow get: if isValidId(playerId) && isAdmin();
       allow list: if isAdmin() && resource.data.ownerUid is string;
@@ -212,7 +438,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(playerId);
     }
 
-    // FIFA Connect Clubs (restricted to verified admins)
+    // FIFA Connect Clubs
     match /fifa_connect_clubs/{clubId} {
       allow get: if isValidId(clubId) && isAdmin();
       allow list: if isAdmin() && resource.data.ownerUid is string;
@@ -236,7 +462,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(clubId);
     }
 
-    // FIFA Connect Sync Audit Logs (append-only for admins; immutable after creation)
+    // FIFA Connect Sync Audit Logs (immutable append-only)
     match /fifa_connect_sync_logs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin() && resource.data.ownerUid is string;
@@ -249,7 +475,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // FIFA Connect Operational Config (no credentials stored here)
+    // FIFA Connect Operational Config (no credentials stored)
     match /fifa_connect_config/{configId} {
       allow get: if isValidId(configId) && isAdmin();
       allow list: if isAdmin() && resource.data.ownerUid is string;
